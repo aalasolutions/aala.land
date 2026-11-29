@@ -41,7 +41,7 @@ export interface CompletionRequest {
   tools: ToolDefinition[];
   allowTools: boolean;
   nudged: boolean;
-  purpose?: 'turn' | 'classifier';
+  purpose?: 'turn' | 'classifier' | 'summary';
   forceTool?: string;
 }
 

@@ -40,15 +40,24 @@ export class HostedAiProvider extends OpenAiFormatProvider {
     return isHostedConfigured(this.config);
   }
 
-  // A label needs a few tokens and no reasoning: reasoning switches from AI_EXTRA_BODY are turned off for the classifier.
+  // A label or a summary needs few tokens and no reasoning: reasoning switches from AI_EXTRA_BODY are turned off for these calls.
   protected buildBody(request: CompletionRequest): Record<string, unknown> {
     const body = buildCompletionBody(this.config, request);
-    if (request.purpose !== 'classifier') return body;
-    body[this.config.maxTokensField] = envInt(
-      'AI_CLASSIFIER_MAX_TOKENS',
-      96,
-      1,
-    );
+    if (request.purpose === 'classifier') {
+      body[this.config.maxTokensField] = envInt(
+        'AI_CLASSIFIER_MAX_TOKENS',
+        96,
+        1,
+      );
+    } else if (request.purpose === 'summary') {
+      body[this.config.maxTokensField] = envInt(
+        'AI_SUMMARY_MAX_TOKENS',
+        300,
+        1,
+      );
+    } else {
+      return body;
+    }
     delete body['reasoning_effort'];
     delete body['thinking'];
     const kwargs = body['chat_template_kwargs'];

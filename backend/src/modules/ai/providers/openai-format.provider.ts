@@ -4,11 +4,11 @@ import { BaseAiProvider } from './base.provider';
 // Max tokens for a BYOK reply; reasoning models spend part of it before the visible text.
 export const BYOK_MAX_TOKENS = 8192;
 
-// The classifier needs a few visible tokens, but a reasoning model thinks first.
+// The classifier and the summarizer need few visible tokens, but a reasoning model thinks first.
 export const BYOK_CLASSIFIER_MAX_TOKENS = 2048;
 
 export const byokMaxTokens = (request: CompletionRequest): number =>
-  request.purpose === 'classifier'
+  request.purpose === 'classifier' || request.purpose === 'summary'
     ? BYOK_CLASSIFIER_MAX_TOKENS
     : BYOK_MAX_TOKENS;
 
