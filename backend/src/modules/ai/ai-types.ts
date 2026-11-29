@@ -19,6 +19,9 @@ export interface ChatCompletion {
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 }
 
+// The model declined to answer; its message content is null.
+export const REFUSAL_FINISH_REASON = 'refusal';
+
 export interface ToolDefinition {
   type: string;
   function: {

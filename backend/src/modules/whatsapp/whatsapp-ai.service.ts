@@ -51,6 +51,7 @@ import {
 } from './whatsapp-ai-filter';
 import { AiService } from '../ai/ai.service';
 import { errorCause } from '../ai/providers/base.provider';
+import { REFUSAL_FINISH_REASON } from '../ai/ai-types';
 import type {
   AiCallTrace,
   AiProvider,
@@ -706,7 +707,12 @@ function readNote(read: TurnRead): string {
     : '';
 }
 
-const SENTENCE_END = /(?<=[.!?؟۔])\s+/u;
+// A dot after these ends no sentence ("rent vs. sale").
+const ABBREVIATIONS = ['vs', 'e.g', 'i.e', 'approx', 'apt', 'no'];
+const SENTENCE_END = new RegExp(
+  `(?<=[.!?؟۔])(?<!\\b(?:${ABBREVIATIONS.map(escapeRegExp).join('|')})\\.)\\s+`,
+  'iu',
+);
 const LIST_LINE =
   /^\s*(?:[*_]*\d{1,2}[.)]|[-*•])\s|^\s*[*_]*[\p{L} ]{2,20}[*_]*:[*_]*\s|^\s*[*_]+[^*_\n]+[*_]+\s*$/u;
 const PLACEHOLDER = /\[[^\]\n]{0,80}\]/g;
@@ -730,8 +736,16 @@ export const withoutInventedTokens = (text: string): string =>
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 const MAX_INTRO_SENTENCES = 3;
+const MIN_CLOSING_WORDS = 8;
 
-// With cards, the model's prose before them stays (up to three sentences) and its last paragraph follows them; lists and placeholders it wrote go.
+// A short closing sentence ("Would you like that?") keeps the sentence it answers to.
+const closingOf = (sentences: string[]): string => {
+  const last = sentences.pop() ?? '';
+  const short = last.split(/\s+/).length < MIN_CLOSING_WORDS;
+  return short && sentences.length ? `${sentences.pop()} ${last}` : last;
+};
+
+// With cards, the model's prose before them stays (up to three sentences) and the close of its last paragraph follows them; lists and placeholders it wrote go.
 export function cardSentences(text: string): { intro: string; after: string } {
   const paragraphs = text
     .replace(PLACEHOLDER, '')
@@ -755,7 +769,7 @@ export function cardSentences(text: string): { intro: string; after: string } {
     intro: before.flatMap(sentences).slice(0, MAX_INTRO_SENTENCES).join(' '),
     after:
       paragraphs.length > 1
-        ? (sentences(paragraphs[paragraphs.length - 1]).pop() ?? '')
+        ? closingOf(sentences(paragraphs[paragraphs.length - 1]))
         : '',
   };
 }
@@ -3357,16 +3371,18 @@ export class WhatsappAiService implements OnModuleInit {
     // Cards carry the answer when the sentence before them cannot be sent; otherwise the fixed line for the check, or silence.
     // Cards code will send: a unit staff withdrew never counts.
     const shown = () => ctx.visible(listings).length > 0;
-    const checkFallback = (check: CheckName): LoopResult => {
+    const declined = (): LoopResult => {
       const lang = ctx.language().code;
       if (shown()) return done(CARDS_INTROS[lang], '', 'cards');
-      if (check === 'leak') {
-        return done(
-          `${CANNOT_HELP_REPLIES[lang]} ${DECLINE_OFFERS[lang]}`,
-          '',
-          'static',
-        );
-      }
+      return done(
+        `${CANNOT_HELP_REPLIES[lang]} ${DECLINE_OFFERS[lang]}`,
+        '',
+        'static',
+      );
+    };
+    const checkFallback = (check: CheckName): LoopResult => {
+      if (check === 'leak') return declined();
+      if (shown()) return done(CARDS_INTROS[ctx.language().code], '', 'cards');
       return silent();
     };
     // With cards the text is cut to the sentence before them and one after; the checks read only that.
@@ -3541,6 +3557,12 @@ export class WhatsappAiService implements OnModuleInit {
         : this.finalText(content ?? '', ctx.companyName);
       await ctx.labelsReady;
       if (ctx.cancelled.value) return done('', '', 'static');
+      if (finishReason === REFUSAL_FINISH_REASON) {
+        this.logger.warn(
+          `AI model refused to reply for company ${ctx.companyId}; sent the fixed decline`,
+        );
+        return declined();
+      }
       const { reply, after } = shaped(written);
       if (reply) {
         const found = this.blockedReply(

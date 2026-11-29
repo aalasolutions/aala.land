@@ -6,7 +6,7 @@ import { envString } from '@shared/utils/env.util';
 import { User } from '../users/entities/user.entity';
 import { Role } from '../../shared/enums/roles.enum';
 import { EmailPreferencesService } from './email-preferences.service';
-import { AI_KEY_PAGE_PATH } from '../ai/ai.constants';
+import { AI_KEY_PAGE_PATH, COMPANY_PAGE_PATH } from '../ai/ai.constants';
 import {
   aiKeyFailedEmail,
   downgradeCancelledEmail,
@@ -143,13 +143,15 @@ export class SystemEmailService {
   async sendAiKeyFailed(
     recipient: { email: string; name: string },
     detail: string,
+    canManageKey: boolean,
   ): Promise<void> {
     await this.send(
       recipient.email,
       aiKeyFailedEmail({
         name: recipient.name,
         detail,
-        settingsUrl: `${appUrl()}${AI_KEY_PAGE_PATH}`,
+        canManageKey,
+        settingsUrl: `${appUrl()}${canManageKey ? AI_KEY_PAGE_PATH : COMPANY_PAGE_PATH}`,
       }),
     );
   }

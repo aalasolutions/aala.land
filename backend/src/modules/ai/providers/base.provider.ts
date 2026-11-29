@@ -36,6 +36,9 @@ export const RETRY_HINT_CAP_MS = 20000;
 // A reasoning model can take well over 10s to produce one tool call.
 export const CHECK_TIMEOUT_MS = 30000;
 
+// A hosted-key call that has not answered in a minute is treated as failed so the fallback can go out.
+export const BYOK_REQUEST_TIMEOUT_MS = 60000;
+
 // A model list is a plain GET and answers quickly.
 export const MODEL_LIST_TIMEOUT_MS = 10000;
 
@@ -161,7 +164,10 @@ export abstract class BaseAiProvider implements AiProvider {
     }
 
     const timeout =
-      limits.timeoutMs ?? envInt('AI_REQUEST_TIMEOUT_MS', 300000, 1);
+      limits.timeoutMs ??
+      (this.byok
+        ? BYOK_REQUEST_TIMEOUT_MS
+        : envInt('AI_REQUEST_TIMEOUT_MS', 300000, 1));
     // Zero means a single attempt, a legitimate setting.
     const maxRetries = limits.maxRetries ?? envInt('AI_MAX_RETRIES', 2, 0);
     const payload = JSON.stringify(this.buildBody(request));

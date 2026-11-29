@@ -11,7 +11,7 @@ import {
 } from '../utils/roles';
 
 // Where a bell click lands; regional pages list only the topbar region.
-function notificationTarget({ entityType, type }) {
+function notificationTarget({ entityType, type }, isCompanyAdmin) {
   if (entityType === 'ContactAccessRequest') {
     return type === 'CONTACT_ACCESS_REQUESTED'
       ? { route: 'access-requests', regional: false }
@@ -25,11 +25,10 @@ function notificationTarget({ entityType, type }) {
     return { route: 'whatsapp', regional: false };
   }
   if (type === 'AI_KEY_FAILED') {
-    return {
-      route: 'company',
-      queryParams: { tab: 'ai-key' },
-      regional: false,
-    };
+    // Only a company admin can open the AI key tab.
+    return isCompanyAdmin
+      ? { route: 'company', queryParams: { tab: 'ai-key' }, regional: false }
+      : { route: 'company', regional: false };
   }
   if (entityType === 'lead' || type.includes('LEAD')) {
     return { route: 'leads', regional: true };
@@ -442,7 +441,7 @@ export default class ApplicationController extends Controller {
 
   @action
   async markAsRead(notification) {
-    const target = notificationTarget(notification);
+    const target = notificationTarget(notification, this.isCompanyAdmin);
     const region = target?.regional ? this.regionToEnter(notification) : null;
     if (region && !(await this.confirmRegionSwitch(region))) return;
 

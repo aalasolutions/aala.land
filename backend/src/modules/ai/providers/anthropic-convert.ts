@@ -1,8 +1,9 @@
-import type {
-  AiHistoryMessage,
-  ChatCompletion,
-  ToolCall,
-  ToolDefinition,
+import {
+  REFUSAL_FINISH_REASON,
+  type AiHistoryMessage,
+  type ChatCompletion,
+  type ToolCall,
+  type ToolDefinition,
 } from '../ai-types';
 
 // Messages API shapes, only the fields this adapter sends or reads.
@@ -172,6 +173,7 @@ const STOP_REASONS: Record<string, string> = {
   stop_sequence: 'stop',
   max_tokens: 'length',
   tool_use: 'tool_calls',
+  refusal: REFUSAL_FINISH_REASON,
 };
 
 export function fromAnthropicResponse(json: unknown): ChatCompletion {

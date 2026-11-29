@@ -378,6 +378,16 @@ describe('toWhatsappFormat', () => {
     );
   });
 
+  it('turns a markdown table into one line per row', () => {
+    expect(
+      toWhatsappFormat(
+        'Compare:\n\n| Unit | Rent |\n|---|:---:|\n| **2804** | AED 13,000 |\n| 2410 | AED 19,000 |\n\nWhich one?',
+      ),
+    ).toBe(
+      'Compare:\n\nUnit, Rent\n*2804*, AED 13,000\n2410, AED 19,000\n\nWhich one?',
+    );
+  });
+
   it('is applied by parseResponse', () => {
     const raw = {
       choices: [{ message: { role: 'assistant', content: '**Hi**' } }],

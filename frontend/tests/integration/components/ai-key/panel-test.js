@@ -363,7 +363,7 @@ module('Integration | Component | ai-key/panel', function (hooks) {
 
     assert
       .dom('[data-test-ai-key-status="quota_exhausted"]')
-      .includesText('no quota left');
+      .includesText('run out of quota');
   });
 
   test('Free tier with a stored key shows only Remove and the plan sentence', async function (assert) {

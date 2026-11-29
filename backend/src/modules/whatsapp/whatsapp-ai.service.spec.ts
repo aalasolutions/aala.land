@@ -6075,6 +6075,58 @@ describe('WhatsappAiService labels, fixed lines and cards', () => {
       expect(sent).toEqual([`${CANNOT_HELP_REPLIES.en} ${DECLINE_OFFERS.en}`]);
     });
 
+    it('sends the cannot-help line when the model refuses to reply', async () => {
+      route(read(['neither']), [
+        {
+          ok: true,
+          json: async () => ({
+            choices: [
+              {
+                message: { role: 'assistant', content: null },
+                finish_reason: 'refusal',
+              },
+            ],
+          }),
+        },
+      ]);
+
+      const { sent, trace } = await turn('what can you do?');
+
+      expect(trace.llmCalls.at(-1)?.finishReason).toBe('refusal');
+      expect(trace.suppressed).toBeUndefined();
+      expect(trace.fallback).toBe('static');
+      expect(trace.outcome).toBe('fallback_reply');
+      expect(sent).toEqual([`${CANNOT_HELP_REPLIES.en} ${DECLINE_OFFERS.en}`]);
+    });
+
+    it('reads a refused classifier call as no label and still replies', async () => {
+      route(read(['neither']), [mockTextResponse('Happy to help.')]);
+      const routed = global.fetch as jest.Mock;
+      global.fetch = jest.fn(async (url: string, init: any) => {
+        const body = JSON.parse(init.body);
+        if (String(body.messages[0].content).startsWith(CLASSIFIER_START)) {
+          return {
+            ok: true,
+            json: async () => ({
+              choices: [
+                {
+                  message: { role: 'assistant', content: null },
+                  finish_reason: 'refusal',
+                },
+              ],
+            }),
+          };
+        }
+        return routed(url, init);
+      }) as any;
+
+      const { sent, trace } = await turn('hello');
+
+      expect(trace.read?.via).toBe('malformed');
+      expect(trace.read?.llmCall?.finishReason).toBe('refusal');
+      expect(sent).toEqual(['Happy to help.']);
+    });
+
     it('saves only the customer line when a turn after a tool round sends nothing', async () => {
       route(read(['neither']), [
         mockToolCallResponse('c1', 'search_properties', '{"minBedrooms":2}'),
@@ -6315,6 +6367,33 @@ describe('turn read helpers', () => {
     expect(
       cardSentences('Prices are at https://aala.land/pricing/ today.').intro,
     ).toBe('Prices are at https://aala.land/pricing/ today.');
+  });
+
+  it('never ends a card sentence after an abbreviation', () => {
+    expect(
+      cardSentences(
+        'Here are Dubai homes.\n\nWould you like to narrow it by budget, bedrooms, or rent vs. sale?',
+      ).after,
+    ).toBe('Would you like to narrow it by budget, bedrooms, or rent vs. sale?');
+    expect(
+      cardSentences('Options, e.g. Marina homes, are below. Enjoy.\n\nMore?')
+        .intro,
+    ).toBe('Options, e.g. Marina homes, are below. Enjoy.');
+  });
+
+  it('keeps the sentence a short closing answers to after the cards', () => {
+    expect(
+      cardSentences(
+        "Here's the listing for unit 2804:\n\nIf you'd like to get in touch regarding this unit, I can connect you with our team. Would you like that?",
+      ).after,
+    ).toBe(
+      "If you'd like to get in touch regarding this unit, I can connect you with our team. Would you like that?",
+    );
+    expect(
+      cardSentences(
+        'Here you go.\n\nThese suit a family. Would you like photos of any of these homes?',
+      ).after,
+    ).toBe('Would you like photos of any of these homes?');
   });
 
   it('reads the unit numbers a staff line withdraws', () => {
@@ -6625,6 +6704,7 @@ describe('WhatsappAiService on a company AI key', () => {
     expect(email.sendAiKeyFailed).toHaveBeenCalledWith(
       { email: 'admin@example.com', name: 'Test Admin' },
       expect.any(String),
+      expect.any(Boolean),
     );
     expect(trace.llmCalls[0].error).toBe('HTTP 401 from openai');
     expect(JSON.stringify(trace)).not.toContain('sk-secret-tail');

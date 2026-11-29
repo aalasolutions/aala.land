@@ -207,7 +207,7 @@ export class AiService implements OnModuleInit {
     failure: AiKeyFailure,
     providerName: string,
   ): Promise<void> {
-    let admins: Pick<User, 'id' | 'email' | 'name'>[];
+    let admins: Pick<User, 'id' | 'email' | 'name' | 'role'>[];
     try {
       admins = await this.userRepo.find({
         where: {
@@ -216,7 +216,7 @@ export class AiService implements OnModuleInit {
           isActive: true,
           deletedAt: IsNull(),
         },
-        select: { id: true, email: true, name: true },
+        select: { id: true, email: true, name: true, role: true },
       });
     } catch (err) {
       this.logger.error(
@@ -224,8 +224,9 @@ export class AiService implements OnModuleInit {
       );
       return;
     }
-    const detail = failureAlert(failure, providerName);
     for (const admin of admins) {
+      const canManageKey = admin.role === Role.COMPANY_ADMIN;
+      const detail = failureAlert(failure, providerName, canManageKey);
       try {
         await this.notifications.create(companyId, {
           userId: admin.id,
@@ -244,6 +245,7 @@ export class AiService implements OnModuleInit {
         await this.systemEmail.sendAiKeyFailed(
           { email: admin.email, name: admin.name },
           detail,
+          canManageKey,
         );
       } catch (err) {
         this.logger.error(

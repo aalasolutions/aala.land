@@ -40,7 +40,9 @@ export const PROVIDER_NAMES: Record<ByokProviderName, string> = {
 
 export const AI_KEY_TAB_LABEL = 'Your AI key';
 
-export const AI_KEY_PAGE_PATH = '/company?tab=ai-key';
+export const COMPANY_PAGE_PATH = '/company';
+
+export const AI_KEY_PAGE_PATH = `${COMPANY_PAGE_PATH}?tab=ai-key`;
 
 const FAILURE_DETAILS: Record<AiKeyFailure, (providerName: string) => string> =
   {
@@ -51,15 +53,18 @@ const FAILURE_DETAILS: Record<AiKeyFailure, (providerName: string) => string> =
       `Your ${providerName} account, the one your AI key belongs to, has run out of quota.`,
   };
 
-const PAUSED_UNTIL_SAVED = `AI replies are paused until a working key is saved in the ${AI_KEY_TAB_LABEL} tab on the Company page.`;
+// Only a company admin can open the key tab, so other recipients are told who saves the key.
+const pausedUntilSaved = (canManageKey: boolean): string =>
+  `AI replies are paused until ${canManageKey ? 'a working key is saved' : 'a company admin saves a working key'} in the ${AI_KEY_TAB_LABEL} tab on the Company page.`;
 
 // What happens to replies after each failure; a quota failure keeps the key and retries every turn.
-const FAILURE_OUTCOMES: Record<AiKeyFailure, string> = {
-  invalid_key: PAUSED_UNTIL_SAVED,
-  model_unavailable: PAUSED_UNTIL_SAVED,
-  quota_exhausted:
-    'AI replies resume on their own once that account has quota again.',
-};
+const FAILURE_OUTCOMES: Record<AiKeyFailure, (canManageKey: boolean) => string> =
+  {
+    invalid_key: pausedUntilSaved,
+    model_unavailable: pausedUntilSaved,
+    quota_exhausted: () =>
+      'AI replies resume on their own once that account has quota again.',
+  };
 
 export const FAILURE_LOG_OUTCOMES: Record<AiKeyFailure, string> = {
   invalid_key: 'AI replies are paused until a working key is saved',
@@ -71,5 +76,6 @@ export const FAILURE_LOG_OUTCOMES: Record<AiKeyFailure, string> = {
 export const failureAlert = (
   failure: AiKeyFailure,
   providerName: string,
+  canManageKey: boolean,
 ): string =>
-  `${FAILURE_DETAILS[failure](providerName)} ${FAILURE_OUTCOMES[failure]}`;
+  `${FAILURE_DETAILS[failure](providerName)} ${FAILURE_OUTCOMES[failure](canManageKey)}`;

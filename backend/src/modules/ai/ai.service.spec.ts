@@ -23,8 +23,18 @@ const build = (stored: Record<string, unknown> | null = row()) => {
   };
   const userRepo = {
     find: jest.fn().mockResolvedValue([
-      { id: 'u1', email: 'one@example.com', name: 'Test One' },
-      { id: 'u2', email: 'two@example.com', name: 'Test Two' },
+      {
+        id: 'u1',
+        email: 'one@example.com',
+        name: 'Test One',
+        role: Role.COMPANY_ADMIN,
+      },
+      {
+        id: 'u2',
+        email: 'two@example.com',
+        name: 'Test Two',
+        role: Role.ADMIN,
+      },
     ]),
   };
   const encryption = { decrypt: jest.fn().mockReturnValue('sk-company-key') };
@@ -140,6 +150,7 @@ describe('AiService resolution', () => {
 
 describe('AiService key failures', () => {
   const INVALID_KEY_ALERT = `Anthropic rejected your AI key. AI replies are paused until a working key is saved in the ${AI_KEY_TAB_LABEL} tab on the Company page.`;
+  const INVALID_KEY_ADMIN_ALERT = `Anthropic rejected your AI key. AI replies are paused until a company admin saves a working key in the ${AI_KEY_TAB_LABEL} tab on the Company page.`;
 
   const failing = (byok = true): AiProvider =>
     ({
@@ -195,10 +206,23 @@ describe('AiService key failures', () => {
     expect(email.sendAiKeyFailed).toHaveBeenCalledWith(
       { email: 'one@example.com', name: 'Test One' },
       INVALID_KEY_ALERT,
+      true,
+    );
+    expect(email.sendAiKeyFailed).toHaveBeenCalledWith(
+      { email: 'two@example.com', name: 'Test Two' },
+      INVALID_KEY_ADMIN_ALERT,
+      false,
     );
     expect(notifications.create).toHaveBeenCalledWith(
       'company-1',
-      expect.objectContaining({ message: INVALID_KEY_ALERT }),
+      expect.objectContaining({ userId: 'u1', message: INVALID_KEY_ALERT }),
+    );
+    expect(notifications.create).toHaveBeenCalledWith(
+      'company-1',
+      expect.objectContaining({
+        userId: 'u2',
+        message: INVALID_KEY_ADMIN_ALERT,
+      }),
     );
     expect(email.sendAiKeyFailed).toHaveBeenCalledTimes(2);
   });
@@ -266,9 +290,16 @@ describe('AiService key failures', () => {
   });
 
   it('names the provider when the chosen model is gone', () => {
-    expect(failureAlert('model_unavailable', 'Google Gemini')).toBe(
+    expect(failureAlert('model_unavailable', 'Google Gemini', true)).toBe(
       `The chosen model is no longer available on your Google Gemini account. AI replies are paused until a working key is saved in the ${AI_KEY_TAB_LABEL} tab on the Company page.`,
     );
+  });
+
+  it('gives both roles the same quota outcome', () => {
+    const expected =
+      'Your OpenAI account, the one your AI key belongs to, has run out of quota. AI replies resume on their own once that account has quota again.';
+    expect(failureAlert('quota_exhausted', 'OpenAI', true)).toBe(expected);
+    expect(failureAlert('quota_exhausted', 'OpenAI', false)).toBe(expected);
   });
 
   it('never claims for the hosted model', async () => {

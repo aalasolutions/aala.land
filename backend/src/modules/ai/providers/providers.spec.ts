@@ -349,6 +349,76 @@ describe('AI provider adapters', () => {
       expect(trace.failure).toBeUndefined();
     });
 
+    const hangingFetch = () =>
+      jest.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError')),
+            );
+          }),
+      ) as any;
+
+    it('aborts a BYOK call at 60s even when the hosted env allows longer', async () => {
+      jest.useFakeTimers();
+      process.env.AI_REQUEST_TIMEOUT_MS = '300000';
+      const warned = jest.spyOn(Logger.prototype, 'warn');
+      global.fetch = hangingFetch();
+      const trace = newTrace();
+
+      const pending = createByokProvider('anthropic', identity)
+        .complete(request(), trace, Date.now() + 600000, { maxRetries: 0 })
+        .catch((err: unknown) => err);
+      await jest.advanceTimersByTimeAsync(59999);
+      expect(warned).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      await pending;
+      jest.useRealTimers();
+      delete process.env.AI_REQUEST_TIMEOUT_MS;
+
+      expect(warned).toHaveBeenCalledWith(
+        'AI provider anthropic timed out after 60000ms for company company-1',
+      );
+    });
+
+    it('keeps the env timeout for a hosted call', async () => {
+      jest.useFakeTimers();
+      process.env.AI_REQUEST_TIMEOUT_MS = '300000';
+      global.fetch = hangingFetch();
+      const hosted = new HostedAiProvider(
+        'company-1',
+        buildHostedConfig({
+          profile: undefined,
+          host: 'http://hosted',
+          apiKey: 'k',
+          model: 'm',
+          temperature: 0.7,
+          topP: 0.9,
+          maxTokens: 2048,
+          maxTokensField: undefined,
+          retryFrequencyPenalty: 0.5,
+          extraBody: undefined,
+        }),
+      );
+      let settled = false;
+      const pending = hosted
+        .complete(request(), newTrace(), Date.now() + 600000, {
+          maxRetries: 0,
+        })
+        .catch((err: unknown) => err)
+        .finally(() => {
+          settled = true;
+        });
+      await jest.advanceTimersByTimeAsync(60000);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(240000);
+      await pending;
+      jest.useRealTimers();
+      delete process.env.AI_REQUEST_TIMEOUT_MS;
+
+      expect(settled).toBe(true);
+    });
+
     it('refuses to call a BYOK provider with no usable key', async () => {
       global.fetch = jest.fn() as any;
       const trace = newTrace();

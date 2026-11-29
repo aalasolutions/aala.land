@@ -410,6 +410,25 @@ module('Unit | Controller | application', function (hooks) {
       assert.deepEqual(controller.router.transitions, [['whatsapp']]);
     });
 
+    test('a failed AI key opens the AI key tab for a company admin', async function (assert) {
+      const controller = makeController(this);
+      controller.auth.currentUser.role = 'company_admin';
+      await controller.markAsRead(notification({ type: 'AI_KEY_FAILED' }));
+
+      assert.deepEqual(this.asked, []);
+      assert.deepEqual(controller.router.transitions, [
+        ['company', { queryParams: { tab: 'ai-key' } }],
+      ]);
+    });
+
+    test('a failed AI key opens the Company page without the tab for a regional admin', async function (assert) {
+      const controller = makeController(this);
+      await controller.markAsRead(notification({ type: 'AI_KEY_FAILED' }));
+
+      assert.deepEqual(this.asked, []);
+      assert.deepEqual(controller.router.transitions, [['company']]);
+    });
+
     test('an access decision notification opens My requests on the contacts page', async function (assert) {
       const controller = makeController(this);
       await controller.markAsRead(

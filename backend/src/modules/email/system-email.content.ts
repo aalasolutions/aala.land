@@ -176,8 +176,12 @@ export function quotaExceededEmail(vars: {
 export function aiKeyFailedEmail(vars: {
   name: string;
   detail: string;
+  canManageKey: boolean;
   settingsUrl: string;
 }): RenderedEmail {
+  const ctaLabel = vars.canManageKey
+    ? `Open ${AI_KEY_TAB_LABEL}`
+    : 'Open Company page';
   const body =
     p(`Hi ${esc(vars.name)},`) +
     p(`Your company's own AI key stopped working.`) +
@@ -189,7 +193,7 @@ export function aiKeyFailedEmail(vars: {
       title: 'Your AI key stopped working',
       previewText: 'AI replies are affected until the key works again.',
       bodyHtml: body,
-      cta: { label: `Open ${AI_KEY_TAB_LABEL}`, url: vars.settingsUrl },
+      cta: { label: ctaLabel, url: vars.settingsUrl },
     }),
     text: [
       `Hi ${vars.name},`,
@@ -198,7 +202,7 @@ export function aiKeyFailedEmail(vars: {
       vars.detail,
       `Your staff can still reply manually.`,
       ``,
-      `Open ${AI_KEY_TAB_LABEL}: ${vars.settingsUrl}`,
+      `${ctaLabel}: ${vars.settingsUrl}`,
     ].join('\n'),
   };
 }
