@@ -12,7 +12,12 @@ import {
   CompletionRequest,
   reasoningText,
 } from '../ai-provider';
-import { classifyProviderError, parseErrorBody } from '../ai-errors';
+import {
+  classifyProviderError,
+  errorSummary,
+  parseErrorBody,
+  retryHintMs,
+} from '../ai-errors';
 
 export const TRANSIENT_HTTP_STATUSES: ReadonlySet<number> = new Set([
   429, 500, 502, 503, 504, 529,
@@ -25,7 +30,14 @@ const TRANSIENT_CODES: ReadonlySet<string> = new Set([
   'ECONNREFUSED',
 ]);
 
-export const CHECK_TIMEOUT_MS = 10000;
+// Longest wait a provider's body retry hint may ask for; a longer one ends the retries.
+export const RETRY_HINT_CAP_MS = 20000;
+
+// A reasoning model can take well over 10s to produce one tool call.
+export const CHECK_TIMEOUT_MS = 30000;
+
+// A model list is a plain GET and answers quickly.
+export const MODEL_LIST_TIMEOUT_MS = 10000;
 
 export const CHECK_TOOL = 'confirm_connection';
 
@@ -176,10 +188,13 @@ export abstract class BaseAiProvider implements AiProvider {
         if (!res.ok) {
           trace.result = 'http_error';
           trace.httpStatus = res.status;
+          const rawText = await res.text();
+          const errorBody = parseErrorBody(rawText);
           const failure = this.recordHttpError(
             res.status,
             res.statusText,
-            await res.text(),
+            rawText,
+            errorBody,
             trace,
           );
           const left = deadline - Date.now();
@@ -190,12 +205,22 @@ export abstract class BaseAiProvider implements AiProvider {
             left > 0
           ) {
             const retryAfterS = Number(res.headers?.get?.('retry-after'));
-            const delayMs = Math.min(
-              Number.isFinite(retryAfterS) && retryAfterS > 0
-                ? retryAfterS * 1000
-                : 500 * (attempt + 1),
-              left,
-            );
+            let delayMs: number;
+            if (Number.isFinite(retryAfterS) && retryAfterS > 0) {
+              delayMs = Math.min(retryAfterS * 1000, left);
+            } else {
+              const hintMs = retryHintMs(errorBody);
+              if (
+                hintMs !== null &&
+                (hintMs > RETRY_HINT_CAP_MS || hintMs > left)
+              ) {
+                this.logger.warn(
+                  `LLM call to ${this.label} asked to retry in ${hintMs}ms, beyond the ${Math.min(RETRY_HINT_CAP_MS, left)}ms available; not retrying`,
+                );
+                return null;
+              }
+              delayMs = Math.min(hintMs ?? 500 * (attempt + 1), left);
+            }
             await new Promise((r) => setTimeout(r, delayMs));
             continue;
           }
@@ -210,6 +235,12 @@ export abstract class BaseAiProvider implements AiProvider {
         const isTransient =
           cause?.code !== undefined && TRANSIENT_CODES.has(cause.code);
         const left = deadline - Date.now();
+
+        if (controller.signal.aborted && this.byok) {
+          this.logger.warn(
+            `AI provider ${this.label} timed out after ${attemptMs}ms for company ${this.companyId}`,
+          );
+        }
 
         if (isTransient && attempt < maxRetries && left > 0) {
           const delayMs = Math.min(500 * (attempt + 1), left);
@@ -233,6 +264,7 @@ export abstract class BaseAiProvider implements AiProvider {
     status: number,
     statusText: string,
     rawText: string,
+    body: unknown,
     trace: AiCallTrace,
   ): AiCallTrace['failure'] | null {
     if (!this.byok) {
@@ -242,7 +274,7 @@ export abstract class BaseAiProvider implements AiProvider {
       );
       return null;
     }
-    const failure = classifyProviderError(status, parseErrorBody(rawText));
+    const failure = classifyProviderError(status, body);
     trace.error = `HTTP ${status} from ${this.label}`;
     if (failure) trace.failure = failure;
     this.logger.error(
@@ -279,22 +311,21 @@ export abstract class BaseAiProvider implements AiProvider {
     return 'unreachable';
   }
 
-  // One GET with the check timeout; a failure throws the classified outcome, never the body.
+  // One GET with the model list timeout; a failure throws the classified outcome, never the body.
   protected async getJson(
     url: string,
     headers: Record<string, string>,
   ): Promise<unknown> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), MODEL_LIST_TIMEOUT_MS);
     try {
       const res = await fetch(url, { headers, signal: controller.signal });
       if (!res.ok) {
-        const failure = classifyProviderError(
-          res.status,
-          parseErrorBody(await res.text().catch(() => '')),
-        );
+        const body = parseErrorBody(await res.text().catch(() => ''));
+        const failure = classifyProviderError(res.status, body);
+        const summary = errorSummary(body);
         this.logger.warn(
-          `AI provider ${this.label} model list returned HTTP ${res.status} for company ${this.companyId}`,
+          `AI provider ${this.label} model list returned HTTP ${res.status} for company ${this.companyId}${summary ? ` (${summary})` : ''}`,
         );
         throw new AiProviderError(failure ?? 'unreachable', res.status);
       }

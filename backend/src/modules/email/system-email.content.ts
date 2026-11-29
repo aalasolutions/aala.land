@@ -182,12 +182,12 @@ export function aiKeyFailedEmail(vars: {
     p(`Hi ${esc(vars.name)},`) +
     p(`Your company's own AI key stopped working.`) +
     p(esc(vars.detail)) +
-    p(`Your agents can still reply manually.`);
+    p(`Your staff can still reply manually.`);
   return {
     subject: 'Your AI key stopped working',
     html: renderLayout({
       title: 'Your AI key stopped working',
-      previewText: 'Automatic replies are affected until the key works again.',
+      previewText: 'AI replies are affected until the key works again.',
       bodyHtml: body,
       cta: { label: `Open ${AI_KEY_TAB_LABEL}`, url: vars.settingsUrl },
     }),
@@ -196,7 +196,7 @@ export function aiKeyFailedEmail(vars: {
       ``,
       `Your company's own AI key stopped working.`,
       vars.detail,
-      `Your agents can still reply manually.`,
+      `Your staff can still reply manually.`,
       ``,
       `Open ${AI_KEY_TAB_LABEL}: ${vars.settingsUrl}`,
     ].join('\n'),

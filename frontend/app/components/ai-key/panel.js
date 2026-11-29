@@ -13,7 +13,7 @@ const STATUS_MESSAGES = {
   model_unavailable:
     'This model is no longer available. The AI stays silent until you pick another model.',
   quota_exhausted:
-    'The provider account has no quota left. The AI stays silent until the account is topped up.',
+    'The account this key belongs to has run out of quota. The AI resumes on its own once that account has quota again.',
 };
 
 export default class AiKeyPanelComponent extends Component {

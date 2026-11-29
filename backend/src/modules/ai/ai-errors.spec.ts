@@ -1,4 +1,26 @@
-import { classifyProviderError, errorCodes } from './ai-errors';
+import {
+  classifyProviderError,
+  errorCodes,
+  errorSummary,
+  retryHintMs,
+} from './ai-errors';
+
+const geminiQuota = (quotaId: string) => ({
+  error: {
+    code: 429,
+    status: 'RESOURCE_EXHAUSTED',
+    details: [
+      {
+        '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+        violations: [{ quotaId, quotaValue: '250' }],
+      },
+      {
+        '@type': 'type.googleapis.com/google.rpc.RetryInfo',
+        retryDelay: '27s',
+      },
+    ],
+  },
+});
 
 describe('classifyProviderError', () => {
   it.each([
@@ -44,9 +66,104 @@ describe('classifyProviderError', () => {
     },
   );
 
+  it('treats a Gemini per-day quota failure as exhausted quota', () => {
+    expect(
+      classifyProviderError(
+        429,
+        geminiQuota('GenerateRequestsPerDayPerProjectPerModel-FreeTier'),
+      ),
+    ).toBe('quota_exhausted');
+  });
+
+  it('leaves a Gemini per-minute quota failure as a rate limit', () => {
+    expect(
+      classifyProviderError(
+        429,
+        geminiQuota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier'),
+      ),
+    ).toBeNull();
+  });
+
+  it('leaves a Gemini 429 with no details as a rate limit', () => {
+    expect(
+      classifyProviderError(429, {
+        error: { code: 429, status: 'RESOURCE_EXHAUSTED' },
+      }),
+    ).toBeNull();
+  });
+
   it('reads codes from a wrapped array body', () => {
     expect(errorCodes([{ error: { code: 'a', status: 'B' } }])).toEqual(
       new Set(['a', 'B']),
     );
+  });
+});
+
+describe('retryHintMs', () => {
+  it.each([
+    [geminiQuota('PerMinute'), 27000],
+    [
+      [
+        {
+          error: {
+            details: [
+              {
+                '@type': 'type.googleapis.com/google.rpc.RetryInfo',
+                retryDelay: '0.5s',
+              },
+            ],
+          },
+        },
+      ],
+      500,
+    ],
+    [{ error: { message: 'Please try again in 1.5s.' } }, 1500],
+    [{ error: { message: 'Please try again in 20ms.' } }, 20],
+    [{ error: { message: 'Rate limit reached.' } }, null],
+    [null, null],
+  ])('reads %j as %p', (body, expected) => {
+    expect(retryHintMs(body)).toBe(expected);
+  });
+});
+
+describe('errorSummary', () => {
+  it('reads an Anthropic error type and message', () => {
+    expect(
+      errorSummary({
+        type: 'error',
+        error: {
+          type: 'invalid_request_error',
+          message: 'lifecycle: Input should be a valid list',
+        },
+      }),
+    ).toBe('invalid_request_error: lifecycle: Input should be a valid list');
+  });
+
+  it('reads a Gemini error status and message', () => {
+    expect(
+      errorSummary({
+        error: {
+          code: 400,
+          status: 'INVALID_ARGUMENT',
+          message: 'Invalid page size',
+        },
+      }),
+    ).toBe('INVALID_ARGUMENT: Invalid page size');
+  });
+
+  it('redacts key-like tokens and caps the length', () => {
+    const summary = errorSummary({
+      error: {
+        code: 'invalid_api_key',
+        message: `Incorrect API key provided: sk-proj-****abcd. ${'x'.repeat(300)}`,
+      },
+    });
+    expect(summary).not.toContain('sk-');
+    expect(summary).toHaveLength(200);
+  });
+
+  it('returns null without an error object', () => {
+    expect(errorSummary(null)).toBeNull();
+    expect(errorSummary({ ok: true })).toBeNull();
   });
 });

@@ -29,12 +29,16 @@ import {
   FAILURE_LOG_OUTCOMES,
   USABLE_KEY_STATUSES,
   failureAlert,
+  PROVIDER_NAMES,
   isUsableKeyStatus,
 } from './ai.constants';
 
 const ALERT_ROLES = [Role.ADMIN, Role.COMPANY_ADMIN];
 
-type KeyIdentity = Pick<AiProvider, 'companyId' | 'keyCiphertext' | 'model'>;
+type KeyIdentity = Pick<
+  AiProvider,
+  'companyId' | 'keyCiphertext' | 'model' | 'kind'
+>;
 
 // One provider per turn: the company's own key on a paid plan, otherwise the hosted model.
 @Injectable()
@@ -130,7 +134,7 @@ export class AiService implements OnModuleInit {
     provider: KeyIdentity,
     failure: AiKeyFailure,
   ): Promise<boolean> {
-    if (!provider.keyCiphertext) return false;
+    if (provider.kind === 'hosted' || !provider.keyCiphertext) return false;
     let claimed: { id: string } | undefined;
     try {
       const [rows]: [{ id: string }[], number] = await this.settingsRepo.query(
@@ -159,7 +163,12 @@ export class AiService implements OnModuleInit {
     this.logger.warn(
       `Company ${provider.companyId} AI key marked ${failure}; ${FAILURE_LOG_OUTCOMES[failure]}`,
     );
-    await this.alertAdmins(provider.companyId, claimed.id, failure);
+    await this.alertAdmins(
+      provider.companyId,
+      claimed.id,
+      failure,
+      PROVIDER_NAMES[provider.kind],
+    );
     return true;
   }
 
@@ -196,6 +205,7 @@ export class AiService implements OnModuleInit {
     companyId: string,
     settingsId: string,
     failure: AiKeyFailure,
+    providerName: string,
   ): Promise<void> {
     let admins: Pick<User, 'id' | 'email' | 'name'>[];
     try {
@@ -214,7 +224,7 @@ export class AiService implements OnModuleInit {
       );
       return;
     }
-    const detail = failureAlert(failure);
+    const detail = failureAlert(failure, providerName);
     for (const admin of admins) {
       try {
         await this.notifications.create(companyId, {

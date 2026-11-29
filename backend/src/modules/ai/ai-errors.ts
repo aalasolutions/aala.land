@@ -51,6 +51,61 @@ export function errorCodes(body: unknown): Set<string> {
   return codes;
 }
 
+const errorRecords = (body: unknown): Record<string, unknown>[] =>
+  (Array.isArray(body) ? body : [body])
+    .map((item) => asRecord(asRecord(item)?.error))
+    .filter((error): error is Record<string, unknown> => error !== null);
+
+const googleDetails = (
+  body: unknown,
+  typeSuffix: string,
+): Record<string, unknown>[] =>
+  errorRecords(body).flatMap((error) => {
+    const details = error['details'];
+    if (!Array.isArray(details)) return [];
+    return details
+      .map(asRecord)
+      .filter(
+        (detail): detail is Record<string, unknown> =>
+          typeof detail?.['@type'] === 'string' &&
+          detail['@type'].endsWith(typeSuffix),
+      );
+  });
+
+// Gemini reports a spent daily allowance as a QuotaFailure whose quotaId names a per-day window.
+const isDailyQuotaFailure = (body: unknown): boolean =>
+  googleDetails(body, 'google.rpc.QuotaFailure').some((detail) => {
+    const violations = detail['violations'];
+    return (
+      Array.isArray(violations) &&
+      violations.some((violation) => {
+        const quotaId = asRecord(violation)?.['quotaId'];
+        return typeof quotaId === 'string' && /perday/i.test(quotaId);
+      })
+    );
+  });
+
+// Retry delay the provider asks for in the body: Gemini RetryInfo, or OpenAI's "try again in" message.
+export function retryHintMs(body: unknown): number | null {
+  for (const detail of googleDetails(body, 'google.rpc.RetryInfo')) {
+    const delay = detail['retryDelay'];
+    const match =
+      typeof delay === 'string' ? /^(\d+(?:\.\d+)?)s$/.exec(delay) : null;
+    if (match) return Number(match[1]) * 1000;
+  }
+  for (const error of errorRecords(body)) {
+    const message = error['message'];
+    const match =
+      typeof message === 'string'
+        ? /try again in (\d+(?:\.\d+)?)(ms|s)\b/i.exec(message)
+        : null;
+    if (match) {
+      return Number(match[1]) * (match[2].toLowerCase() === 'ms' ? 1 : 1000);
+    }
+  }
+  return null;
+}
+
 const hasAny = (codes: Set<string>, known: ReadonlySet<string>): boolean =>
   [...codes].some((code) => known.has(code));
 
@@ -64,6 +119,7 @@ export function classifyProviderError(
     return 'invalid_key';
   }
   if (status === 402 || hasAny(codes, QUOTA_CODES)) return 'quota_exhausted';
+  if (status === 429 && isDailyQuotaFailure(body)) return 'quota_exhausted';
   if (status === 404 || hasAny(codes, MODEL_CODES)) return 'model_unavailable';
   return null;
 }
@@ -74,4 +130,19 @@ export function parseErrorBody(text: string): unknown {
   } catch {
     return null;
   }
+}
+
+const KEY_LIKE = /\b(?:sk-|AIza)[\w*.-]*/g;
+
+// The provider's own error type and message for logs, with key-like tokens redacted.
+export function errorSummary(body: unknown): string | null {
+  const error = errorRecords(body)[0];
+  if (!error) return null;
+  const kind = [error['type'], error['code'], error['status']].find(
+    (value): value is string => typeof value === 'string',
+  );
+  const message =
+    typeof error['message'] === 'string' ? error['message'] : undefined;
+  const summary = [kind, message].filter(Boolean).join(': ');
+  return summary ? summary.replace(KEY_LIKE, '[redacted]').slice(0, 200) : null;
 }

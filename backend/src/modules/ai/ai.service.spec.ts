@@ -139,9 +139,12 @@ describe('AiService resolution', () => {
 });
 
 describe('AiService key failures', () => {
+  const INVALID_KEY_ALERT = `Anthropic rejected your AI key. AI replies are paused until a working key is saved in the ${AI_KEY_TAB_LABEL} tab on the Company page.`;
+
   const failing = (byok = true): AiProvider =>
     ({
       byok,
+      kind: 'anthropic',
       companyId: 'company-1',
       keyCiphertext: 'v1.stored',
       model: 'claude-test',
@@ -191,14 +194,11 @@ describe('AiService key failures', () => {
     );
     expect(email.sendAiKeyFailed).toHaveBeenCalledWith(
       { email: 'one@example.com', name: 'Test One' },
-      failureAlert('invalid_key'),
+      INVALID_KEY_ALERT,
     );
     expect(notifications.create).toHaveBeenCalledWith(
       'company-1',
-      expect.objectContaining({ message: failureAlert('invalid_key') }),
-    );
-    expect(failureAlert('invalid_key')).toContain(
-      `paused until a working key is saved in the ${AI_KEY_TAB_LABEL} tab`,
+      expect.objectContaining({ message: INVALID_KEY_ALERT }),
     );
     expect(email.sendAiKeyFailed).toHaveBeenCalledTimes(2);
   });
@@ -225,6 +225,7 @@ describe('AiService key failures', () => {
     expect(
       await service.markFailed(
         {
+          kind: 'anthropic',
           companyId: 'company-1',
           keyCiphertext: 'v1.old',
           model: 'claude-test',
@@ -242,6 +243,7 @@ describe('AiService key failures', () => {
     expect(
       await service.markFailed(
         {
+          kind: 'anthropic',
           companyId: 'company-1',
           keyCiphertext: 'v1.stored',
           model: 'claude-old',
@@ -263,6 +265,12 @@ describe('AiService key failures', () => {
     expect(email.sendAiKeyFailed).not.toHaveBeenCalled();
   });
 
+  it('names the provider when the chosen model is gone', () => {
+    expect(failureAlert('model_unavailable', 'Google Gemini')).toBe(
+      `The chosen model is no longer available on your Google Gemini account. AI replies are paused until a working key is saved in the ${AI_KEY_TAB_LABEL} tab on the Company page.`,
+    );
+  });
+
   it('never claims for the hosted model', async () => {
     const { service, settingsRepo } = build();
     await call(service, failing(false));
@@ -282,6 +290,7 @@ describe('AiService quota recovery', () => {
   const provider = (succeed: boolean): AiProvider =>
     ({
       byok: true,
+      kind: 'anthropic',
       companyId: 'company-1',
       keyCiphertext: 'v1.stored',
       model: 'claude-test',
@@ -316,11 +325,11 @@ describe('AiService quota recovery', () => {
     expect(notifications.create).toHaveBeenCalledTimes(2);
     expect(notifications.create).toHaveBeenCalledWith(
       'company-1',
-      expect.objectContaining({ message: failureAlert('quota_exhausted') }),
+      expect.objectContaining({
+        message:
+          'Your Anthropic account, the one your AI key belongs to, has run out of quota. AI replies resume on their own once that account has quota again.',
+      }),
     );
-    expect(failureAlert('quota_exhausted')).toContain('no quota');
-    expect(failureAlert('quota_exhausted')).toContain('resume');
-    expect(failureAlert('quota_exhausted')).not.toContain('paused');
   });
 
   it('keeps a successful reply when the settings read fails', async () => {

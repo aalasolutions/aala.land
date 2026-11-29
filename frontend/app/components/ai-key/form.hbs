@@ -1,6 +1,6 @@
 <Woven::Card
   @title={{if this.storedProvider "Change key or model" "Add your AI key"}}
-  @subtitle="Your WhatsApp AI runs on your own provider account, with no credit limit."
+  @subtitle="The AI runs on your own OpenAI, Anthropic or Google Gemini account, with no monthly AI limit."
   data-test-ai-key-form-card
 >
   <form
@@ -81,7 +81,7 @@
         @disabled={{not this.canSave}}
         data-test-ai-key-save
       >
-        {{if this.isSaving "Checking the key..." "Save"}}
+        {{if this.isSaving "Checking the model..." "Save"}}
       </Woven::Button>
     </Woven::FormActions>
   </form>

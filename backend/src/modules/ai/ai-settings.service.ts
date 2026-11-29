@@ -66,7 +66,12 @@ export class AiSettingsService {
       keyCiphertext: null,
     });
     try {
-      return await provider.listModels();
+      const models = await provider.listModels();
+      return models.sort(
+        (a, b) =>
+          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
+          a.id.localeCompare(b.id),
+      );
     } catch (err) {
       if (err instanceof AiProviderError) {
         throw new BadRequestException(CHECK_MESSAGES[err.outcome]);

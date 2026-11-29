@@ -15,6 +15,26 @@ const GEMINI_MODELS_URL =
 export const stripGeminiModelPrefix = (id: string): string =>
   id.replace(/^models\//, '');
 
+export const GEMINI_NON_CHAT_MODEL_MARKERS = [
+  'tts',
+  'image',
+  'banana',
+  'lyria',
+  'transcribe',
+  'robotics',
+  'computer-use',
+  'antigravity',
+  'deep-research',
+];
+
+// Google lists speech, media, robotics and agent models under generateContent too.
+export const isGeminiChatModel = (id: string): boolean => {
+  const lower = id.toLowerCase();
+  return !GEMINI_NON_CHAT_MODEL_MARKERS.some((marker) =>
+    lower.includes(marker),
+  );
+};
+
 interface GeminiModel {
   name?: unknown;
   displayName?: unknown;
@@ -50,6 +70,7 @@ export class GeminiProvider extends ByokOpenAiFormatProvider {
         if (typeof model.name !== 'string') continue;
         if (!methods.includes('generateContent')) continue;
         const id = stripGeminiModelPrefix(model.name);
+        if (!isGeminiChatModel(id)) continue;
         models.push({
           id,
           name: typeof model.displayName === 'string' ? model.displayName : id,

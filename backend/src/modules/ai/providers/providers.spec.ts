@@ -43,6 +43,23 @@ const failed = (status: number, body: string) => ({
   text: async () => body,
 });
 
+const geminiRateLimit = (retryDelay: string) =>
+  JSON.stringify({
+    error: {
+      code: 429,
+      status: 'RESOURCE_EXHAUSTED',
+      details: [
+        {
+          '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+          violations: [
+            { quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier' },
+          ],
+        },
+        { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay },
+      ],
+    },
+  });
+
 const chatReply = (message: object) => ok({ choices: [{ message }] });
 
 const sentBody = () =>
@@ -235,6 +252,78 @@ describe('AI provider adapters', () => {
       expect(trace.result).toBe('ok');
     });
 
+    it('waits the RetryInfo delay from the body when no header is sent', async () => {
+      jest.useFakeTimers();
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce(failed(429, geminiRateLimit('2s')))
+        .mockResolvedValueOnce(chatReply({ content: 'ok' })) as any;
+      const trace = newTrace();
+
+      const pending = createByokProvider('gemini', identity).complete(
+        request(),
+        trace,
+        Date.now() + 60000,
+        { maxRetries: 1 },
+      );
+      await jest.advanceTimersByTimeAsync(1999);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      await pending;
+      jest.useRealTimers();
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect(trace.result).toBe('ok');
+    });
+
+    it('stops without waiting when the body hint exceeds the time left', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(failed(429, geminiRateLimit('27s'))) as any;
+      const trace = newTrace();
+
+      const raw = await createByokProvider('gemini', identity).complete(
+        request(),
+        trace,
+        Date.now() + 10000,
+        { maxRetries: 2 },
+      );
+
+      expect(raw).toBeNull();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(trace.result).toBe('http_error');
+      expect(trace.failure).toBeUndefined();
+    });
+
+    it('waits the delay named in an OpenAI rate limit message', async () => {
+      jest.useFakeTimers();
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce(
+          failed(
+            429,
+            '{"error":{"code":"rate_limit_exceeded","message":"Rate limit reached. Please try again in 1.5s."}}',
+          ),
+        )
+        .mockResolvedValueOnce(chatReply({ content: 'ok' })) as any;
+      const trace = newTrace();
+
+      const pending = createByokProvider('openai', identity).complete(
+        request(),
+        trace,
+        Date.now() + 60000,
+        { maxRetries: 1 },
+      );
+      await jest.advanceTimersByTimeAsync(1499);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      await pending;
+      jest.useRealTimers();
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect(trace.result).toBe('ok');
+    });
+
     it('keeps the hosted body in the trace as before', async () => {
       global.fetch = jest
         .fn()
@@ -343,6 +432,31 @@ describe('AI provider adapters', () => {
       expect(global.fetch).toHaveBeenCalledTimes(1);
     });
 
+    it('logs a BYOK check timeout after 30s and reports unreachable', async () => {
+      jest.useFakeTimers();
+      const warned = jest.spyOn(Logger.prototype, 'warn');
+      global.fetch = jest.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError')),
+            );
+          }),
+      ) as any;
+
+      const pending = createByokProvider('anthropic', identity).check();
+      await jest.advanceTimersByTimeAsync(29999);
+      expect(warned).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      const outcome = await pending;
+      jest.useRealTimers();
+
+      expect(outcome).toBe('unreachable');
+      expect(warned).toHaveBeenCalledWith(
+        'AI provider anthropic timed out after 30000ms for company company-1',
+      );
+    });
+
     it('reports a network failure as unreachable', async () => {
       global.fetch = jest.fn().mockRejectedValue(new Error('down')) as any;
       expect(await createByokProvider('gemini', identity).check()).toBe(
@@ -435,6 +549,26 @@ describe('AI provider adapters', () => {
       );
     });
 
+    it('hides Gemini speech, media, robotics and agent models', async () => {
+      global.fetch = jest.fn().mockResolvedValue(
+        ok({
+          models: [
+            'models/gemini-2.5-flash',
+            'models/gemini-2.5-flash-preview-tts',
+            'models/gemini-3-pro-image',
+            'models/lyria-3.5',
+            'models/gemini-3.5-transcribe',
+            'models/deep-research-preview-04-2026',
+          ].map((name) => ({
+            name,
+            supportedGenerationMethods: ['generateContent'],
+          })),
+        }),
+      ) as any;
+      const models = await createByokProvider('gemini', identity).listModels();
+      expect(models.map((m) => m.id)).toEqual(['gemini-2.5-flash']);
+    });
+
     it('lists active Anthropic models across pages', async () => {
       global.fetch = jest
         .fn()
@@ -471,10 +605,28 @@ describe('AI provider adapters', () => {
         maxOutputTokens: 64000,
       });
       const [firstUrl, init] = (global.fetch as jest.Mock).mock.calls[0];
-      expect(firstUrl).toContain('lifecycle=active');
+      expect(new URL(firstUrl).searchParams.has('lifecycle')).toBe(false);
       expect(init.headers['anthropic-version']).toBe('2026-10-21');
       expect((global.fetch as jest.Mock).mock.calls[1][0]).toContain(
         'after_id=claude-old',
+      );
+    });
+
+    it('logs the provider error type and message when a list fails', async () => {
+      const warned = jest.spyOn(Logger.prototype, 'warn');
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          failed(
+            400,
+            '{"type":"error","error":{"type":"invalid_request_error","message":"lifecycle: Input should be a valid list"}}',
+          ),
+        ) as any;
+      await expect(
+        createByokProvider('anthropic', identity).listModels(),
+      ).rejects.toMatchObject({ httpStatus: 400 });
+      expect(warned.mock.calls[0][0]).toContain(
+        '(invalid_request_error: lifecycle: Input should be a valid list)',
       );
     });
 

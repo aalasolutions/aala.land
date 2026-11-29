@@ -52,10 +52,7 @@ export class AnthropicProvider extends BaseAiProvider {
     const models: AiModelOption[] = [];
     let afterId = '';
     for (let page = 0; page < MAX_MODEL_PAGES; page++) {
-      const query = new URLSearchParams({
-        limit: String(MODEL_PAGE_SIZE),
-        lifecycle: 'active',
-      });
+      const query = new URLSearchParams({ limit: String(MODEL_PAGE_SIZE) });
       if (afterId) query.set('after_id', afterId);
       const json = (await this.getJson(
         `${ANTHROPIC_HOST}/v1/models?${query}`,

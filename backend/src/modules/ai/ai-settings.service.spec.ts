@@ -293,6 +293,30 @@ describe('AiSettingsService', () => {
       ).toBe('Bearer sk-stored-key');
     });
 
+    it('sorts models by name, case-insensitive, ties by id', async () => {
+      const { service } = build(null);
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          data: [
+            { id: 'model-c', display_name: 'beta' },
+            { id: 'model-b', display_name: 'Alpha' },
+            { id: 'model-a', display_name: 'alpha' },
+          ],
+          has_more: false,
+        }),
+      }) as any;
+      const models = await service.listModels('company-1', {
+        provider: 'anthropic',
+        apiKey: 'sk-ant-new-key-1234',
+      });
+      expect(models.map((model) => model.id)).toEqual([
+        'model-a',
+        'model-b',
+        'model-c',
+      ]);
+    });
+
     it('refuses a Free company', async () => {
       const { service } = build(null, SubscriptionTier.FREE);
       await expect(
