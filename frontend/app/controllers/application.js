@@ -24,6 +24,13 @@ function notificationTarget({ entityType, type }) {
   if (type === 'WHATSAPP_ESCALATION') {
     return { route: 'whatsapp', regional: false };
   }
+  if (type === 'AI_KEY_FAILED') {
+    return {
+      route: 'company',
+      queryParams: { tab: 'ai-key' },
+      regional: false,
+    };
+  }
   if (entityType === 'lead' || type.includes('LEAD')) {
     return { route: 'leads', regional: true };
   }

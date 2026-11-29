@@ -15,6 +15,7 @@ const NOTIFICATION_ICONS = {
   CONTACT_ACCESS_REQUESTED: 'key',
   CONTACT_ACCESS_DECIDED: 'lock-key-open',
   WHATSAPP_ESCALATION: 'whatsapp-logo',
+  AI_KEY_FAILED: 'robot',
   SYSTEM: 'info',
 };
 

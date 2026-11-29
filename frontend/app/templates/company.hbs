@@ -38,8 +38,10 @@
     {{#if this.creditUsageLabel}}
       <Woven::Card class="text-muted text-sm">
         <div data-test-ai-credit-usage>{{this.creditUsageLabel}}</div>
-        <div class="text-xs mt-1">1 credit covers 24 hours of unlimited replies
-          with one lead.</div>
+        {{#unless this.byok}}
+          <div class="text-xs mt-1">1 credit covers 24 hours of unlimited replies
+            with one lead.</div>
+        {{/unless}}
       </Woven::Card>
     {{/if}}
 
@@ -123,6 +125,13 @@
         </Woven::FormActions>
       </form>
     </Woven::Card>
+  {{else if (and (eq this.currentTab "ai-key") this.isCompanyAdmin)}}
+    <AiKey::Panel
+      @config={{this.aiKeyConfig}}
+      @loadFailed={{this.aiKeyLoadFailed}}
+      @tier={{or this.company.subscriptionTier "FREE"}}
+      @onChange={{this.refreshAiUsage}}
+    />
   {{else if (eq this.currentTab "billing")}}
     <Woven::Card data-test-billing-panel>
       <h3 class="text-lg font-bold mb-4">Plan and Billing</h3>

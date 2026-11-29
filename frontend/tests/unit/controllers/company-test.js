@@ -17,6 +17,24 @@ module('Unit | Controller | company', function (hooks) {
     return controller;
   }
 
+  test('a working own key reads unlimited; a broken one says so', function (assert) {
+    const controller = controllerWith.call(this, {
+      byok: true,
+      aiKeyConfigured: true,
+      creditsLimit: 50,
+    });
+    assert.strictEqual(
+      controller.creditUsageLabel,
+      'Unlimited with your own key',
+    );
+
+    controller.aiKeyConfigured = false;
+    assert.strictEqual(
+      controller.creditUsageLabel,
+      'Your AI key stopped working',
+    );
+  });
+
   test('creditUsageLabel is null until a limit is known', function (assert) {
     const controller = controllerWith.call(this, { creditsLimit: null });
     assert.strictEqual(controller.creditUsageLabel, null);

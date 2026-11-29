@@ -1,0 +1,492 @@
+import { Logger } from '@nestjs/common';
+import type { AiCallTrace, CompletionRequest } from '../ai-provider';
+import { buildHostedConfig } from '../ai-provider';
+import { createByokProvider, HostedAiProvider } from '.';
+import { CHECK_TOOL } from './base.provider';
+
+const identity = {
+  companyId: 'company-1',
+  apiKey: 'sk-company-key',
+  model: 'model-1',
+  keyCiphertext: 'v1.stored',
+};
+
+const TOOL = {
+  type: 'function',
+  function: {
+    name: 'search_properties',
+    description: 'd',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+};
+
+const request = (overrides: Partial<CompletionRequest> = {}) => ({
+  messages: [
+    { role: 'system' as const, content: 'S' },
+    { role: 'user' as const, content: 'hi' },
+  ],
+  tools: [TOOL],
+  allowTools: true,
+  nudged: true,
+  ...overrides,
+});
+
+const newTrace = (): AiCallTrace => ({ attempts: 0, result: 'not_configured' });
+
+const ok = (json: unknown) => ({ ok: true, json: async () => json });
+
+const failed = (status: number, body: string) => ({
+  ok: false,
+  status,
+  statusText: 'Error',
+  headers: { get: () => null },
+  text: async () => body,
+});
+
+const chatReply = (message: object) => ok({ choices: [{ message }] });
+
+const sentBody = () =>
+  JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+
+describe('AI provider adapters', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+    delete process.env.AI_EXTRA_BODY;
+    jest.restoreAllMocks();
+  });
+
+  describe('request settings', () => {
+    beforeEach(() => {
+      process.env.AI_EXTRA_BODY = '{"top_k":20,"reasoning_effort":"low"}';
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(chatReply({ content: 'x' })) as any;
+    });
+
+    it('sends OpenAI a fixed body with max_completion_tokens and nothing from the hosted env', async () => {
+      await createByokProvider('openai', identity).complete(
+        request(),
+        newTrace(),
+        Date.now() + 60000,
+      );
+      const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+      expect(url).toBe('https://api.openai.com/v1/chat/completions');
+      expect(init.headers.Authorization).toBe('Bearer sk-company-key');
+      expect(sentBody()).toEqual({
+        model: 'model-1',
+        messages: request().messages,
+        stream: false,
+        max_completion_tokens: 8192,
+        tools: [TOOL],
+      });
+    });
+
+    it('sends Gemini the same fixed body on its OpenAI endpoint with max_tokens', async () => {
+      await createByokProvider('gemini', identity).complete(
+        request({ allowTools: false }),
+        newTrace(),
+        Date.now() + 60000,
+      );
+      const [url] = (global.fetch as jest.Mock).mock.calls[0];
+      expect(url).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      );
+      expect(sentBody()).toEqual({
+        model: 'model-1',
+        messages: request().messages,
+        stream: false,
+        max_tokens: 8192,
+        tools: [TOOL],
+        tool_choice: 'none',
+      });
+    });
+
+    it('sends Anthropic the native Messages API with its version header', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          ok({
+            content: [{ type: 'text', text: 'Hi' }],
+            stop_reason: 'end_turn',
+          }),
+        ) as any;
+      const raw = await createByokProvider('anthropic', identity).complete(
+        request(),
+        newTrace(),
+        Date.now() + 60000,
+      );
+      const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+      expect(url).toBe('https://api.anthropic.com/v1/messages');
+      expect(init.headers['x-api-key']).toBe('sk-company-key');
+      expect(init.headers['anthropic-version']).toBe('2026-10-21');
+      expect(init.headers).not.toHaveProperty('Authorization');
+      const body = sentBody();
+      expect(body.system).toBe('S');
+      expect(body.max_tokens).toBe(8192);
+      for (const key of [
+        'temperature',
+        'top_p',
+        'top_k',
+        'reasoning_effort',
+        'thinking',
+      ]) {
+        expect(body).not.toHaveProperty(key);
+      }
+      expect(raw?.choices[0].message.content).toBe('Hi');
+      expect(raw?.choices[0].finish_reason).toBe('stop');
+    });
+
+    it('gives the BYOK classifier a token floor a reasoning model can use', async () => {
+      await createByokProvider('openai', identity).complete(
+        request({ purpose: 'classifier', tools: [] }),
+        newTrace(),
+        Date.now() + 60000,
+      );
+      expect(sentBody().max_completion_tokens).toBe(2048);
+    });
+
+    it('keeps the hosted classifier limits and drops its reasoning switches', async () => {
+      process.env.AI_CLASSIFIER_MAX_TOKENS = '96';
+      const hosted = new HostedAiProvider(
+        'company-1',
+        buildHostedConfig({
+          profile: undefined,
+          host: 'http://hosted',
+          apiKey: 'k',
+          model: 'm',
+          temperature: 0.7,
+          topP: 0.9,
+          maxTokens: 2048,
+          maxTokensField: undefined,
+          retryFrequencyPenalty: 0.5,
+          extraBody: '{"top_k":20,"reasoning_effort":"low"}',
+        }),
+      );
+      await hosted.complete(
+        request({ purpose: 'classifier', tools: [] }),
+        newTrace(),
+        Date.now() + 60000,
+      );
+      delete process.env.AI_CLASSIFIER_MAX_TOKENS;
+      const body = sentBody();
+      expect(body.max_tokens).toBe(96);
+      expect(body.top_k).toBe(20);
+      expect(body).not.toHaveProperty('reasoning_effort');
+      expect(hosted.byok).toBe(false);
+    });
+  });
+
+  describe('runtime errors', () => {
+    it('classifies a BYOK failure, keeps only a fixed message and does not retry it', async () => {
+      const logged = jest.spyOn(Logger.prototype, 'error');
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          failed(
+            429,
+            '{"error":{"code":"insufficient_quota","message":"secret detail"}}',
+          ),
+        ) as any;
+      const trace = newTrace();
+
+      const raw = await createByokProvider('openai', identity).complete(
+        request(),
+        trace,
+        Date.now() + 60000,
+        { maxRetries: 2 },
+      );
+
+      expect(raw).toBeNull();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(trace).toEqual(
+        expect.objectContaining({
+          result: 'http_error',
+          httpStatus: 429,
+          failure: 'quota_exhausted',
+          error: 'HTTP 429 from openai',
+        }),
+      );
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('secret detail');
+    });
+
+    it('retries a plain rate limit and leaves the key status alone', async () => {
+      jest.useFakeTimers();
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce(
+          failed(429, '{"error":{"type":"rate_limit_error"}}'),
+        )
+        .mockResolvedValueOnce(chatReply({ content: 'ok' })) as any;
+      const trace = newTrace();
+
+      const pending = createByokProvider('anthropic', identity).complete(
+        request(),
+        trace,
+        Date.now() + 60000,
+        { maxRetries: 1 },
+      );
+      await jest.runAllTimersAsync();
+      await pending;
+      jest.useRealTimers();
+
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect(trace.failure).toBeUndefined();
+      expect(trace.result).toBe('ok');
+    });
+
+    it('keeps the hosted body in the trace as before', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(failed(400, 'bad things')) as any;
+      const hosted = new HostedAiProvider(
+        'company-1',
+        buildHostedConfig({
+          profile: undefined,
+          host: 'http://hosted',
+          apiKey: 'k',
+          model: 'm',
+          temperature: 0.7,
+          topP: 0.9,
+          maxTokens: 2048,
+          maxTokensField: undefined,
+          retryFrequencyPenalty: 0.5,
+          extraBody: undefined,
+        }),
+      );
+      const trace = newTrace();
+      await hosted.complete(request(), trace, Date.now() + 60000);
+      expect(trace.error).toBe('bad things');
+      expect(trace.failure).toBeUndefined();
+    });
+
+    it('refuses to call a BYOK provider with no usable key', async () => {
+      global.fetch = jest.fn() as any;
+      const trace = newTrace();
+      const provider = createByokProvider('openai', {
+        ...identity,
+        apiKey: '',
+      });
+      expect(provider.isConfigured()).toBe(false);
+      expect(
+        await provider.complete(request(), trace, Date.now() + 1000),
+      ).toBeNull();
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(trace.result).toBe('not_configured');
+    });
+  });
+
+  describe('save check', () => {
+    const toolCall = (name: string) =>
+      chatReply({
+        content: null,
+        tool_calls: [
+          { id: 'c1', type: 'function', function: { name, arguments: '{}' } },
+        ],
+      });
+
+    it.each([
+      ['openai', { type: 'function', function: { name: CHECK_TOOL } }],
+      ['gemini', 'required'],
+    ] as const)('forces the check tool on %s', async (name, choice) => {
+      global.fetch = jest.fn().mockResolvedValue(toolCall(CHECK_TOOL)) as any;
+      expect(await createByokProvider(name, identity).check()).toBe('ok');
+      expect(sentBody().tool_choice).toEqual(choice);
+      expect(sentBody().tools[0].function.name).toBe(CHECK_TOOL);
+    });
+
+    it('forces the check tool on anthropic', async () => {
+      global.fetch = jest.fn().mockResolvedValue(
+        ok({
+          content: [
+            { type: 'tool_use', id: 't1', name: CHECK_TOOL, input: {} },
+          ],
+          stop_reason: 'tool_use',
+        }),
+      ) as any;
+      expect(await createByokProvider('anthropic', identity).check()).toBe(
+        'ok',
+      );
+      const body = sentBody();
+      expect(body.tool_choice.type).toBe('auto');
+      expect(['tool', 'any']).not.toContain(body.tool_choice.type);
+      expect(body.tool_choice).not.toHaveProperty('name');
+      expect(body.tools[0]).toMatchObject({
+        name: CHECK_TOOL,
+        strict: true,
+        input_schema: { additionalProperties: false, required: ['word'] },
+      });
+      const userText = body.messages[0].content.map(
+        (block: { text: string }) => block.text,
+      );
+      expect(userText[userText.length - 1]).toContain(CHECK_TOOL);
+      for (const key of ['temperature', 'top_p', 'top_k', 'thinking']) {
+        expect(body).not.toHaveProperty(key);
+      }
+    });
+
+    it.each([
+      [failed(401, '{}'), 'invalid_key'],
+      [
+        failed(404, '{"error":{"code":"model_not_found"}}'),
+        'model_unavailable',
+      ],
+      [failed(402, '{}'), 'quota_exhausted'],
+      [failed(400, '{"error":{"message":"tools not supported"}}'), 'no_tools'],
+      [failed(503, '{}'), 'unreachable'],
+      [chatReply({ content: 'I cannot' }), 'no_tools'],
+    ])('reports %j as %s', async (response, outcome) => {
+      global.fetch = jest.fn().mockResolvedValue(response) as any;
+      expect(await createByokProvider('openai', identity).check()).toBe(
+        outcome,
+      );
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a network failure as unreachable', async () => {
+      global.fetch = jest.fn().mockRejectedValue(new Error('down')) as any;
+      expect(await createByokProvider('gemini', identity).check()).toBe(
+        'unreachable',
+      );
+    });
+  });
+
+  describe('model lists', () => {
+    it('hides non-chat OpenAI models', async () => {
+      global.fetch = jest.fn().mockResolvedValue(
+        ok({
+          data: [
+            'gpt-5',
+            'gpt-image-1',
+            'dall-e-3',
+            'gpt-4o-transcribe',
+            'gpt-realtime',
+            'tts-1',
+            'whisper-1',
+            'text-embedding-3-small',
+            'omni-moderation-latest',
+            'gpt-4.1-mini',
+          ].map((id) => ({ id })),
+        }),
+      ) as any;
+      const models = await createByokProvider('openai', identity).listModels();
+      expect(models.map((m) => m.id)).toEqual(['gpt-4.1-mini', 'gpt-5']);
+      expect((global.fetch as jest.Mock).mock.calls[0][0]).toBe(
+        'https://api.openai.com/v1/models',
+      );
+    });
+
+    it('lists Gemini models by header, keeps generateContent ones and strips the prefix', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce(
+          ok({
+            models: [
+              {
+                name: 'models/gemini-pro',
+                displayName: 'Gemini Pro',
+                inputTokenLimit: 1000,
+                outputTokenLimit: 100,
+                supportedGenerationMethods: ['generateContent'],
+              },
+              {
+                name: 'models/embedding',
+                supportedGenerationMethods: ['embedContent'],
+              },
+            ],
+            nextPageToken: 'next',
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            models: [
+              {
+                name: 'models/gemini-flash',
+                supportedGenerationMethods: ['generateContent'],
+              },
+            ],
+          }),
+        ) as any;
+
+      const models = await createByokProvider('gemini', identity).listModels();
+
+      expect(models).toEqual([
+        {
+          id: 'gemini-pro',
+          name: 'Gemini Pro',
+          maxInputTokens: 1000,
+          maxOutputTokens: 100,
+        },
+        {
+          id: 'gemini-flash',
+          name: 'gemini-flash',
+          maxInputTokens: null,
+          maxOutputTokens: null,
+        },
+      ]);
+      const [firstUrl, init] = (global.fetch as jest.Mock).mock.calls[0];
+      expect(firstUrl).toContain(
+        'https://generativelanguage.googleapis.com/v1beta/models?',
+      );
+      expect(firstUrl).not.toContain('key=');
+      expect(init.headers['x-goog-api-key']).toBe('sk-company-key');
+      expect((global.fetch as jest.Mock).mock.calls[1][0]).toContain(
+        'pageToken=next',
+      );
+    });
+
+    it('lists active Anthropic models across pages', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce(
+          ok({
+            data: [
+              {
+                id: 'claude-a',
+                display_name: 'Claude A',
+                lifecycle: 'active',
+                max_input_tokens: 200000,
+                max_tokens: 64000,
+              },
+              { id: 'claude-old', lifecycle: 'deprecated' },
+            ],
+            has_more: true,
+            last_id: 'claude-old',
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({ data: [{ id: 'claude-b' }], has_more: false }),
+        ) as any;
+
+      const models = await createByokProvider(
+        'anthropic',
+        identity,
+      ).listModels();
+
+      expect(models.map((m) => m.id)).toEqual(['claude-a', 'claude-b']);
+      expect(models[0]).toEqual({
+        id: 'claude-a',
+        name: 'Claude A',
+        maxInputTokens: 200000,
+        maxOutputTokens: 64000,
+      });
+      const [firstUrl, init] = (global.fetch as jest.Mock).mock.calls[0];
+      expect(firstUrl).toContain('lifecycle=active');
+      expect(init.headers['anthropic-version']).toBe('2026-10-21');
+      expect((global.fetch as jest.Mock).mock.calls[1][0]).toContain(
+        'after_id=claude-old',
+      );
+    });
+
+    it('throws only the classified outcome when a list fails', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          failed(401, '{"error":{"message":"secret"}}'),
+        ) as any;
+      await expect(
+        createByokProvider('openai', identity).listModels(),
+      ).rejects.toMatchObject({ outcome: 'invalid_key', httpStatus: 401 });
+    });
+  });
+});

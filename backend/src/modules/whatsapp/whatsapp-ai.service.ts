@@ -44,14 +44,13 @@ import {
   ParsedToolCall,
   type ToolDefinition,
 } from './whatsapp-ai-filter';
-import {
+import { AiService } from '../ai/ai.service';
+import { errorCause } from '../ai/providers/base.provider';
+import type {
+  AiCallTrace,
   AiProvider,
-  buildCompletionBody,
-  isAiProviderConfigured,
-  reasoningText,
-  resolveAiProvider,
-  toolCallTextPattern,
-} from './whatsapp-ai-provider';
+  CompletionRequest,
+} from '../ai/ai-provider';
 import {
   TOOL_DEFINITIONS,
   Listing,
@@ -146,19 +145,9 @@ export type TurnOutcome =
   | 'escalation_reply'
   | 'error';
 
-export interface LlmCallTrace {
+export interface LlmCallTrace extends AiCallTrace {
   withTools: boolean;
-  attempts: number;
   ms: number;
-  result:
-    | 'ok'
-    | 'not_configured'
-    | 'http_error'
-    | 'retries_exhausted'
-    | 'out_of_time'
-    | 'threw';
-  httpStatus?: number;
-  error?: string;
   nudged?: boolean;
   checkNudge?: CheckName;
   requestChars?: number;
@@ -383,8 +372,6 @@ const MAX_SHOWN_UNITS = 50;
 
 const TOOL_FAILED_RESULT =
   'The tool failed. Tell the customer you could not check right now.';
-
-const TRANSIENT_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -793,12 +780,9 @@ export function shownListings(
 const quoteCustomerMessage = (text: string): string =>
   `<customer_message>\n${text.replace(/[<>]/g, ' ')}\n</customer_message>`;
 
-// A label needs a few tokens and no reasoning: reasoning switches from AI_EXTRA_BODY are turned off for this call.
-function classifierBody(
-  provider: AiProvider,
-  text: string,
-): Record<string, unknown> {
-  const body = buildCompletionBody(provider, {
+// The provider applies its own classifier limits: a small token cap and no reasoning where it can be turned off.
+function classifierRequest(text: string): CompletionRequest {
+  return {
     messages: [
       { role: 'system', content: CLASSIFIER_PROMPT },
       { role: 'user', content: quoteCustomerMessage(text) },
@@ -806,15 +790,8 @@ function classifierBody(
     tools: [],
     allowTools: false,
     nudged: false,
-  });
-  body[provider.maxTokensField] = envInt('AI_CLASSIFIER_MAX_TOKENS', 96, 1);
-  delete body['reasoning_effort'];
-  delete body['thinking'];
-  const kwargs = body['chat_template_kwargs'];
-  if (kwargs && typeof kwargs === 'object' && !Array.isArray(kwargs)) {
-    body['chat_template_kwargs'] = { ...kwargs, enable_thinking: false };
-  }
-  return body;
+    purpose: 'classifier',
+  };
 }
 
 export class ChatLockTimeoutError extends Error {
@@ -826,15 +803,9 @@ type LockProbe = (() => boolean) & { reclaim?: () => Promise<boolean> };
 const lockStillHeld = async (isLockHeld: LockProbe): Promise<boolean> =>
   isLockHeld() || ((await isLockHeld.reclaim?.()) ?? false);
 
-type ErrorCause = { code?: string; message?: string };
-
-const errorCause = (err: unknown): ErrorCause | undefined =>
-  typeof err === 'object' && err !== null && 'cause' in err
-    ? (err.cause as ErrorCause | undefined)
-    : undefined;
-
-// One turn's chat and transport, passed to every gate.
+// One turn's chat, transport and provider, passed to every gate.
 interface TurnContext {
+  provider: AiProvider;
   text: string;
   chatId: string;
   companyId: string;
@@ -872,11 +843,19 @@ export class WhatsappAiService implements OnModuleInit {
     @InjectQueue(WA_AI_DEBOUNCE_QUEUE)
     private readonly debounceQueue: Queue<DebounceJobData>,
     private readonly chatAiState: WhatsappChatAiStateService,
+    private readonly ai: AiService,
   ) {}
 
-  async onModuleInit(): Promise<void> {
-    const provider = await resolveAiProvider('');
-    for (const warning of provider.warnings) this.logger.warn(warning);
+  onModuleInit(): void {
+    for (const warning of this.ai.hostedProvider().warnings) {
+      this.logger.warn(warning);
+    }
+  }
+
+  // The tier comes from the cached company row, so a plan change reaches the next turn.
+  private async resolveProvider(companyId: string): Promise<AiProvider> {
+    const company = await this.repo.getCompany(companyId);
+    return this.ai.resolve(companyId, company?.subscriptionTier);
   }
 
   private histKey(userId: string, chatId: string): string {
@@ -955,12 +934,11 @@ export class WhatsappAiService implements OnModuleInit {
   }
 
   async getConfig(companyId: string) {
-    const provider = await resolveAiProvider(companyId);
+    const provider = await this.resolveProvider(companyId);
     return {
       enabled: await this.isEnabledFor(companyId),
-      keyConfigured: isAiProviderConfigured(provider),
-      model: provider.model,
-      host: provider.host,
+      keyConfigured: provider.isConfigured(),
+      byok: provider.byok,
     };
   }
 
@@ -1495,7 +1473,7 @@ export class WhatsappAiService implements OnModuleInit {
     const customerLine =
       !evt.fromMe && !evt.isGroup && !evt.hasMedia && !!evt.body?.trim();
     // No turn will run, so the exact STOP and START words are recorded here.
-    const noTurn = !isAiProviderConfigured(await resolveAiProvider(companyId))
+    const noTurn = !(await this.resolveProvider(companyId)).isConfigured()
       ? 'no_api_key'
       : !(await this.isEnabledFor(companyId))
         ? 'ai_disabled'
@@ -1691,11 +1669,11 @@ export class WhatsappAiService implements OnModuleInit {
       : envInt('AI_GATE_CHECK_TIMEOUT_MS', 45000, 1);
     let read: TurnRead;
     try {
-      const provider = await resolveAiProvider(ctx.companyId);
+      const { provider } = ctx;
       const raw = earlier
-        ? await this.requestCompletion(
-            classifierBody(provider, earlier),
+        ? await this.ai.complete(
             provider,
+            classifierRequest(earlier),
             llmCall,
             Math.min(Date.now() + waitMs, deadline),
           )
@@ -1704,8 +1682,7 @@ export class WhatsappAiService implements OnModuleInit {
       if (raw) {
         llmCall.content = typeof content === 'string' ? content : null;
         llmCall.finishReason = raw.choices?.[0]?.finish_reason ?? null;
-        const reasoning = reasoningText(
-          provider.profile,
+        const reasoning = provider.reasoningText(
           raw.choices?.[0]?.message ?? { role: 'assistant', content: null },
         );
         if (reasoning) llmCall.reasoningChars = reasoning.length;
@@ -2221,7 +2198,10 @@ export class WhatsappAiService implements OnModuleInit {
     options: TurnOptions = {},
   ): Promise<void> {
     const trace: TurnTrace = options.trace ?? { llmCalls: [], toolCalls: [] };
+    // Resolved once, before any gate or meter, and shared by the classifier and the loop.
+    const provider = await this.resolveProvider(companyId);
     const ctx: TurnContext = {
+      provider,
       text,
       chatId,
       companyId,
@@ -2397,6 +2377,7 @@ export class WhatsappAiService implements OnModuleInit {
     resumed: TurnRead | null,
   ): Promise<void> {
     const { text, chatId, companyId, userId, send, isLockHeld, trace } = ctx;
+    const { provider } = ctx;
     // Baseline for detecting a staff reply that lands mid-turn (after the awaits below).
     const flushStartedAt = Date.now();
     const deadline = flushStartedAt + envInt('AI_TOTAL_BUDGET_MS', 120000, 1);
@@ -2482,9 +2463,10 @@ export class WhatsappAiService implements OnModuleInit {
       }
 
       // A credit is spent only on a delivered model reply; when none is left, only an open window lets the turn run.
+      // A turn on the company's own key has no allowance: it only records an uncharged window.
       let conversationId: string | null = null;
       let creditSettled = !!options.unmetered;
-      if (!options.unmetered) {
+      if (!options.unmetered && !provider.byok) {
         let result: CreditResult | null;
         try {
           result = await this.consumeIfExhausted(
@@ -2572,8 +2554,7 @@ export class WhatsappAiService implements OnModuleInit {
       const labelsReady = reading.then((read) => {
         settled = read;
       });
-      const provider = await resolveAiProvider(companyId);
-      trace.providerProfile = provider.profile.name;
+      trace.providerProfile = provider.label;
       const loop = this.runAgentLoop({
         systemPrompt,
         history: request,
@@ -2730,7 +2711,13 @@ export class WhatsappAiService implements OnModuleInit {
       if (modelReply && !creditSettled) {
         let result: CreditResult;
         try {
-          result = await this.consumeCredit(company, companyId, userId, chatId);
+          result = await this.consumeCredit(
+            company,
+            companyId,
+            userId,
+            chatId,
+            !provider.byok,
+          );
         } catch (err) {
           await this.refuseOnCreditError(err, userId, chatId, text, trace);
           return;
@@ -2796,7 +2783,7 @@ export class WhatsappAiService implements OnModuleInit {
       if (answer.providerFailed) {
         trace.outcome = 'provider_unavailable';
         this.logger.error(
-          `AI provider unavailable for company ${companyId} (profile ${provider.profile.name}); ${reply ? 'sent only the fixed lines' : 'sent nothing'} to ${userId}:${chatId}`,
+          `AI provider unavailable for company ${companyId} (profile ${provider.label}); ${reply ? 'sent only the fixed lines' : 'sent nothing'} to ${userId}:${chatId}`,
         );
       } else {
         trace.outcome = !reply
@@ -3157,6 +3144,7 @@ export class WhatsappAiService implements OnModuleInit {
     companyId: string,
     userId: string,
     chatId: string,
+    charge = true,
   ): Promise<CreditResult> {
     const { limit, period } = await this.resolveLimitAndPeriod(company);
     const result = await this.repo.consumeConversationCredit(
@@ -3165,6 +3153,7 @@ export class WhatsappAiService implements OnModuleInit {
       chatId,
       limit,
       period,
+      { charge },
     );
     return { ...result, periodStart: period.start };
   }
@@ -3271,7 +3260,7 @@ export class WhatsappAiService implements OnModuleInit {
     const junkCheck = {
       companyName: ctx.companyName,
       toolNames: TOOL_DEFINITIONS.map((t) => t.function.name),
-      toolCallText: toolCallTextPattern(ctx.provider.profile),
+      toolCallText: ctx.provider.toolCallTextPattern(),
     };
     const turn: AiHistoryMessage[] = [];
     const listings: Listing[] = [];
@@ -4165,14 +4154,14 @@ export class WhatsappAiService implements OnModuleInit {
     trace.llmCalls.push(entry);
     const startedAt = Date.now();
     try {
-      const raw = await this.requestCompletion(
-        buildCompletionBody(provider, {
+      const raw = await this.ai.complete(
+        provider,
+        {
           messages: request,
           tools: opts.tools ?? TOOL_DEFINITIONS,
           allowTools,
           nudged: !!opts.nudged,
-        }),
-        provider,
+        },
         entry,
         opts.deadline,
       );
@@ -4185,7 +4174,7 @@ export class WhatsappAiService implements OnModuleInit {
           : undefined;
         entry.rawContentChars =
           typeof message.content === 'string' ? message.content.length : 0;
-        const reasoning = reasoningText(provider.profile, message);
+        const reasoning = provider.reasoningText(message);
         if (reasoning) entry.reasoningChars = reasoning.length;
       }
       if (raw) {
@@ -4200,104 +4189,5 @@ export class WhatsappAiService implements OnModuleInit {
     } finally {
       entry.ms = Date.now() - startedAt;
     }
-  }
-
-  private async requestCompletion(
-    body: Record<string, unknown>,
-    provider: AiProvider,
-    entry: LlmCallTrace,
-    deadline: number,
-  ): Promise<ChatCompletion | null> {
-    if (!isAiProviderConfigured(provider)) {
-      this.logger.error(
-        `AI provider is not configured (profile ${provider.profile.name}): host, key and model are all required`,
-      );
-      return null;
-    }
-
-    const timeout = envInt('AI_REQUEST_TIMEOUT_MS', 300000, 1);
-    // Zero means a single attempt, a legitimate setting.
-    const maxRetries = envInt('AI_MAX_RETRIES', 2, 0);
-    const TRANSIENT_CODES = new Set([
-      'EAI_AGAIN',
-      'ECONNRESET',
-      'ETIMEDOUT',
-      'ECONNREFUSED',
-    ]);
-    const payload = JSON.stringify(body);
-
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        entry.result = 'out_of_time';
-        return null;
-      }
-      const attemptMs = Math.min(timeout, remaining);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), attemptMs);
-      entry.attempts = attempt + 1;
-
-      try {
-        const res = await fetch(`${provider.host}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${provider.apiKey}`,
-          },
-          body: payload,
-          signal: controller.signal,
-        });
-
-        if (!res.ok) {
-          entry.result = 'http_error';
-          entry.httpStatus = res.status;
-          const rawText = await res.text();
-          entry.error = rawText.slice(0, 500);
-          this.logger.error(
-            `LLM API error ${res.status} ${res.statusText}: ${rawText.slice(0, 500)}`,
-          );
-          const left = deadline - Date.now();
-          if (
-            TRANSIENT_HTTP_STATUSES.has(res.status) &&
-            attempt < maxRetries &&
-            left > 0
-          ) {
-            const retryAfterS = Number(res.headers?.get?.('retry-after'));
-            const delayMs = Math.min(
-              Number.isFinite(retryAfterS) && retryAfterS > 0
-                ? retryAfterS * 1000
-                : 500 * (attempt + 1),
-              left,
-            );
-            await new Promise((r) => setTimeout(r, delayMs));
-            continue;
-          }
-          return null;
-        }
-
-        const completion = (await res.json()) as ChatCompletion;
-        entry.result = 'ok';
-        return completion;
-      } catch (err) {
-        const cause = errorCause(err);
-        const isTransient =
-          cause?.code !== undefined && TRANSIENT_CODES.has(cause.code);
-        const left = deadline - Date.now();
-
-        if (isTransient && attempt < maxRetries && left > 0) {
-          const delayMs = Math.min(500 * (attempt + 1), left);
-          this.logger.warn(
-            `LLM call failed (attempt ${attempt + 1}/${maxRetries + 1}): ${cause.message}, retrying in ${delayMs}ms`,
-          );
-          await new Promise((r) => setTimeout(r, delayMs));
-          continue;
-        }
-        throw err;
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-    if (entry.result !== 'http_error') entry.result = 'retries_exhausted';
-    return null;
   }
 }

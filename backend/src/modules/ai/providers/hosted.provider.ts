@@ -1,0 +1,83 @@
+import { envInt } from '@shared/utils/env.util';
+import type { ChatMessage } from '../ai-types';
+import {
+  AiModelOption,
+  CompletionRequest,
+  HostedAiConfig,
+  buildCompletionBody,
+  isHostedConfigured,
+  reasoningText,
+  toolCallTextPattern,
+} from '../ai-provider';
+import { OpenAiFormatProvider } from './openai-format.provider';
+
+// The env-configured model; its request shape comes from AI_PROVIDER_PROFILE.
+export class HostedAiProvider extends OpenAiFormatProvider {
+  readonly kind = 'hosted';
+  readonly byok = false;
+  readonly warnings: readonly string[];
+  protected readonly host: string;
+
+  constructor(
+    companyId: string,
+    private readonly config: HostedAiConfig,
+  ) {
+    super({
+      companyId,
+      apiKey: config.apiKey,
+      model: config.model,
+      keyCiphertext: null,
+    });
+    this.host = config.host;
+    this.warnings = config.warnings;
+  }
+
+  get label(): string {
+    return this.config.profile.name;
+  }
+
+  isConfigured(): boolean {
+    return isHostedConfigured(this.config);
+  }
+
+  // A label needs a few tokens and no reasoning: reasoning switches from AI_EXTRA_BODY are turned off for the classifier.
+  protected buildBody(request: CompletionRequest): Record<string, unknown> {
+    const body = buildCompletionBody(this.config, request);
+    if (request.purpose !== 'classifier') return body;
+    body[this.config.maxTokensField] = envInt(
+      'AI_CLASSIFIER_MAX_TOKENS',
+      96,
+      1,
+    );
+    delete body['reasoning_effort'];
+    delete body['thinking'];
+    const kwargs = body['chat_template_kwargs'];
+    if (kwargs && typeof kwargs === 'object' && !Array.isArray(kwargs)) {
+      body['chat_template_kwargs'] = { ...kwargs, enable_thinking: false };
+    }
+    return body;
+  }
+
+  reasoningText(message: ChatMessage): string | null {
+    return reasoningText(this.config.profile, message);
+  }
+
+  toolCallTextPattern(): RegExp | null {
+    return toolCallTextPattern(this.config.profile);
+  }
+
+  listModels(): Promise<AiModelOption[]> {
+    return Promise.resolve(
+      this.model
+        ? [
+            {
+              id: this.model,
+              name: this.model,
+              maxInputTokens: null,
+              maxOutputTokens: null,
+            },
+          ]
+        : [],
+    );
+  }
+}

@@ -17,10 +17,7 @@ import {
   withoutStaffClaims,
   stripInvisible,
 } from './whatsapp-ai-filter';
-import {
-  AI_PROVIDER_PROFILES,
-  toolCallTextPattern,
-} from './whatsapp-ai-provider';
+import { AI_PROVIDER_PROFILES, toolCallTextPattern } from '../ai/ai-provider';
 
 describe('sanitizeInput', () => {
   it('returns unchanged message with needsDirectContact false for normal input', () => {

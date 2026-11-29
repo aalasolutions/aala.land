@@ -1008,13 +1008,15 @@ export class WhatsappAiRepositoryService
     return anchor;
   }
 
-  // Not the usage row: its key includes period_start, so boundary turns would lock different rows
+  // Not the usage row: its key includes period_start, so boundary turns would lock different rows.
+  // charge false opens an uncharged window: no allowance check, no usage row, no credit.
   async consumeConversationCredit(
     companyId: string,
     userId: string,
     chatId: string,
     allowance: number,
     period: { start: Date; end: Date },
+    options: { charge?: boolean } = {},
   ): Promise<{
     allowed: boolean;
     charged: boolean;
@@ -1025,40 +1027,23 @@ export class WhatsappAiRepositoryService
       const conversationRepo = manager.getRepository(WhatsappAiConversation);
       const chatRepo = manager.getRepository(WhatsappChat);
 
+      const charge = options.charge ?? true;
       await acquireCompanyLock(manager, companyId);
 
-      await usageRepo
-        .createQueryBuilder()
-        .insert()
-        .into(AiCreditUsage)
-        .values({
-          companyId,
-          periodStart: period.start,
-          periodEnd: period.end,
-        })
-        .orIgnore()
-        .execute();
-
-      const usage = await usageRepo
-        .createQueryBuilder('u')
-        .setLock('pessimistic_write')
-        .where('u.companyId = :companyId', { companyId })
-        .andWhere('u.periodStart = :periodStart', { periodStart: period.start })
-        .getOne();
-
-      if (!usage) {
-        throw new Error(
-          `ai_credit_usage row missing after upsert for company ${companyId}`,
-        );
-      }
+      const usage = charge
+        ? await this.lockedUsageRow(usageRepo, companyId, period)
+        : null;
 
       const now = new Date();
-      const openWindow = await conversationRepo
+      const windowQuery = conversationRepo
         .createQueryBuilder('c')
         .where('c.companyId = :companyId', { companyId })
         .andWhere('c.userId = :userId', { userId })
         .andWhere('c.chatId = :chatId', { chatId })
-        .andWhere('c.expiresAt > :now', { now })
+        .andWhere('c.expiresAt > :now', { now });
+      // A metered turn reuses only a charged window, so an uncharged one never carries free hosted replies.
+      if (charge) windowQuery.andWhere('c.charged = true');
+      const openWindow = await windowQuery
         .orderBy('c.startedAt', 'DESC')
         .getOne();
 
@@ -1066,7 +1051,7 @@ export class WhatsappAiRepositoryService
         return { allowed: true, charged: false, conversationId: openWindow.id };
       }
 
-      if (usage.creditsUsed >= allowance) {
+      if (usage && usage.creditsUsed >= allowance) {
         return { allowed: false, charged: false, conversationId: null };
       }
 
@@ -1087,8 +1072,17 @@ export class WhatsappAiRepositoryService
           expiresAt: new Date(now.getTime() + AI_CONVERSATION_WINDOW_MS),
           messagesCount: 0,
           periodStart: period.start,
+          charged: charge,
         }),
       );
+
+      if (!charge) {
+        return {
+          allowed: true,
+          charged: false,
+          conversationId: conversation.id,
+        };
+      }
 
       await usageRepo.increment(
         { companyId, periodStart: period.start },
@@ -1098,6 +1092,38 @@ export class WhatsappAiRepositoryService
 
       return { allowed: true, charged: true, conversationId: conversation.id };
     });
+  }
+
+  private async lockedUsageRow(
+    usageRepo: Repository<AiCreditUsage>,
+    companyId: string,
+    period: { start: Date; end: Date },
+  ): Promise<AiCreditUsage> {
+    await usageRepo
+      .createQueryBuilder()
+      .insert()
+      .into(AiCreditUsage)
+      .values({
+        companyId,
+        periodStart: period.start,
+        periodEnd: period.end,
+      })
+      .orIgnore()
+      .execute();
+
+    const usage = await usageRepo
+      .createQueryBuilder('u')
+      .setLock('pessimistic_write')
+      .where('u.companyId = :companyId', { companyId })
+      .andWhere('u.periodStart = :periodStart', { periodStart: period.start })
+      .getOne();
+
+    if (!usage) {
+      throw new Error(
+        `ai_credit_usage row missing after upsert for company ${companyId}`,
+      );
+    }
+    return usage;
   }
 
   // Same company lock as the charge; only a window no reply was delivered in is given back.
@@ -1148,7 +1174,12 @@ export class WhatsappAiRepositoryService
       }),
       // Period-scoped so `used` and `openWindows` describe the same set of charged windows
       this.conversationRepo.count({
-        where: { companyId, periodStart, expiresAt: MoreThan(new Date()) },
+        where: {
+          companyId,
+          periodStart,
+          charged: true,
+          expiresAt: MoreThan(new Date()),
+        },
       }),
     ]);
     return { used: usage?.creditsUsed ?? 0, openWindows };
@@ -1161,7 +1192,8 @@ export class WhatsappAiRepositoryService
     const rows = await this.conversationRepo
       .createQueryBuilder('c')
       .select('c.userId', 'userId')
-      .addSelect('COUNT(*)', 'credits')
+      // Uncharged windows from the company's own key count as turns and leads, never as credits.
+      .addSelect('COUNT(*) FILTER (WHERE c.charged)', 'credits')
       .addSelect('COALESCE(SUM(c.messagesCount), 0)', 'aiTurns')
       .addSelect('COUNT(DISTINCT c.chatId)', 'leads')
       .where('c.companyId = :companyId', { companyId })

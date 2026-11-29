@@ -13,6 +13,7 @@ import {
   withoutInventedTokens,
 } from './whatsapp-ai.service';
 import { WhatsappSendError } from './whatsapp-cloud-api.service';
+import { AiService } from '../ai/ai.service';
 import { staffPrices, withdrawnUnits } from './whatsapp-ai-guards';
 import {
   DIRECT_CONTACT_RESPONSE,
@@ -106,6 +107,16 @@ const makeMockRepo = (
   claimExhaustedNotification: jest.fn().mockResolvedValue(true),
   searchProperties: jest.fn().mockResolvedValue({ units: [], total: 0 }),
 });
+
+// Real resolution over an empty settings table: every company runs on the hosted model.
+const makeAiService = () =>
+  new AiService(
+    { findOne: jest.fn().mockResolvedValue(null), query: jest.fn() } as any,
+    { find: jest.fn().mockResolvedValue([]) } as any,
+    { decrypt: jest.fn() } as any,
+    { create: jest.fn() } as any,
+    { sendAiKeyFailed: jest.fn() } as any,
+  );
 
 const makeMockChatAiState = () => ({
   get: jest.fn().mockResolvedValue(null),
@@ -475,6 +486,7 @@ describe('WhatsappAiService', () => {
       makeMockRedis() as any,
       queue as any,
       chatAiStateMock as any,
+      makeAiService() as any,
     );
   });
 
@@ -534,6 +546,7 @@ describe('WhatsappAiService', () => {
       makeMockRedis() as any,
       queue as any,
       chatAiStateMock as any,
+      makeAiService() as any,
     );
     const mockSend = jest.fn();
     await incoming(baseEvt({ fromMe: true }), 'company-1', 'user-1', mockSend);
@@ -554,6 +567,7 @@ describe('WhatsappAiService', () => {
       makeMockRedis() as any,
       queue as any,
       chatAiStateMock as any,
+      makeAiService() as any,
     );
     const mockSend = jest.fn();
     await incoming(
@@ -580,6 +594,7 @@ describe('WhatsappAiService', () => {
       makeMockRedis() as any,
       queue as any,
       chatAiStateMock as any,
+      makeAiService() as any,
     );
     const mockSend = jest.fn().mockResolvedValue({});
     await incoming(
@@ -613,6 +628,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       global.fetch = jest
@@ -663,6 +679,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       global.fetch = jest
@@ -707,6 +724,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       global.fetch = jest
@@ -822,6 +840,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const claim = { userId: 'user-1', chatId: 'c1' };
       const index = 'wa:ai:pend:user-1:c1:takes';
@@ -936,6 +955,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       await incoming(baseEvt({ id: 'm1' }), 'company-1', 'user-1', jest.fn());
@@ -1026,6 +1046,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       jest
         .spyOn((service as any).logger, 'warn')
@@ -1070,6 +1091,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       jest
         .spyOn((service as any).logger, 'warn')
@@ -1115,6 +1137,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       await incoming(baseEvt({ id: 'm1' }), 'company-1', 'user-1', jest.fn());
@@ -1140,6 +1163,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const addSpy = jest
         .spyOn(queue, 'add')
@@ -1170,6 +1194,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const warn = jest
         .spyOn((service as any).logger, 'warn')
@@ -1207,6 +1232,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const pend = 'wa:ai:pend:user-1:c1';
       await redis.pushList(pend, JSON.stringify({ body: 'hello', id: 'm1' }));
@@ -1279,6 +1305,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
 
@@ -1301,6 +1328,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -1341,6 +1369,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
       const mockSend = jest.fn().mockResolvedValue({});
@@ -1365,6 +1394,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -1395,6 +1425,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
 
@@ -1429,6 +1460,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       // The human replies WHILE the LLM is streaming: the fetch mock records the human
@@ -1473,6 +1505,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       // First call returns a tool call; the human replies during the SECOND LLM call.
@@ -1515,6 +1548,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -1566,6 +1600,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
     });
 
@@ -1607,6 +1642,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       global.fetch = jest
@@ -1645,6 +1681,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       global.fetch = jest
@@ -1682,6 +1719,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       global.fetch = jest
@@ -1759,6 +1797,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       const usage = await service.getCreditUsage('co');
@@ -1785,6 +1824,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       await expect(service.getCreditUsage('co')).resolves.toBeNull();
       await expect(service.getCreditUsageWithAgents('co')).resolves.toBeNull();
@@ -1805,6 +1845,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       const result = await service.getCreditUsageWithAgents('co');
@@ -1844,6 +1885,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
 
@@ -1869,6 +1911,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -1913,6 +1956,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -1958,6 +2002,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -2007,6 +2052,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
 
@@ -2036,6 +2082,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
 
@@ -2077,6 +2124,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
 
@@ -2102,6 +2150,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -2123,6 +2172,7 @@ describe('WhatsappAiService', () => {
         'c1',
         50,
         expect.objectContaining({ start: expect.any(Date) }),
+        { charge: true },
       );
     });
 
@@ -2148,6 +2198,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -2165,6 +2216,7 @@ describe('WhatsappAiService', () => {
         'c1',
         1500,
         expect.anything(),
+        { charge: true },
       );
     });
 
@@ -2188,6 +2240,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -2205,6 +2258,7 @@ describe('WhatsappAiService', () => {
         'c1',
         400,
         expect.anything(),
+        { charge: true },
       );
       expect(mockSend).toHaveBeenCalledTimes(1);
     });
@@ -2225,6 +2279,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn().mockResolvedValue(mockTextResponse('Hi')) as any;
 
@@ -2253,6 +2308,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -2289,6 +2345,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -2314,6 +2371,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -2353,6 +2411,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       const property: TurnRead = {
@@ -2418,6 +2477,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       // Gate every LLM call behind a manually-released resolver so we can hold turn 1
@@ -2487,6 +2547,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       // Turn 1 succeeds, turn 2 throws inside the LLM call.
@@ -2549,6 +2610,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
       const mockSend = jest.fn().mockResolvedValue({});
@@ -2582,6 +2644,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
       const mockSend = jest.fn().mockResolvedValue({});
@@ -2610,6 +2673,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest.fn() as any;
       const mockSend = jest.fn().mockResolvedValue({});
@@ -2676,6 +2740,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
     };
 
@@ -2888,6 +2953,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       expect(await service.isEnabledFor('company-1')).toBe(false);
@@ -2905,6 +2971,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       jest
         .spyOn((service as any).logger, 'error')
@@ -2932,6 +2999,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       const mockSend = jest.fn();
@@ -2955,6 +3023,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       expect(await service.isEnabledFor('company-1')).toBe(true);
@@ -2974,6 +3043,7 @@ describe('WhatsappAiService', () => {
           redis as any,
           queue as any,
           chatAiStateMock as any,
+          makeAiService() as any,
         );
       const replicaA = build();
       const replicaB = build();
@@ -3000,6 +3070,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       expect(await service.isEnabledFor('company-1')).toBe(true);
@@ -3030,6 +3101,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const logSpy = jest
         .spyOn((service as any).logger, 'log')
@@ -3062,6 +3134,7 @@ describe('WhatsappAiService', () => {
           redis as any,
           queue as any,
           chatAiStateMock as any,
+          makeAiService() as any,
         );
       const replicaA = build();
       const replicaB = build();
@@ -3091,6 +3164,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       await expect(service.persistEnabled('company-1', false)).rejects.toThrow(
@@ -3125,6 +3199,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       await incoming(
@@ -3163,6 +3238,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       await incoming(
@@ -3195,6 +3271,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
 
       const task = jest.fn().mockResolvedValue(undefined);
@@ -3221,6 +3298,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       jest
         .spyOn((service as any).logger, 'warn')
@@ -3254,6 +3332,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const warn = jest
         .spyOn((service as any).logger, 'warn')
@@ -3303,6 +3382,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       global.fetch = jest
         .fn()
@@ -3338,6 +3418,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       jest
         .spyOn((service as any).logger, 'warn')
@@ -3439,6 +3520,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const errorSpy = jest
         .spyOn((service as any).logger, 'error')
@@ -3492,6 +3574,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const errorSpy = jest
         .spyOn((service as any).logger, 'error')
@@ -3563,6 +3646,7 @@ describe('WhatsappAiService', () => {
           redis as any,
           queue as any,
           chatAiStateMock as any,
+          makeAiService() as any,
         );
         jest
           .spyOn((service as any).logger, 'error')
@@ -3596,6 +3680,7 @@ describe('WhatsappAiService', () => {
         makeMockRedis() as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       return repo;
     };
@@ -3751,6 +3836,7 @@ describe('WhatsappAiService', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
     });
 
@@ -3826,6 +3912,7 @@ describe('WhatsappAiService unmetered turns with a trace', () => {
       redis as any,
       noQueue as any,
       chatAiStateMock as any,
+      makeAiService() as any,
     );
   });
 
@@ -4029,6 +4116,7 @@ describe('WhatsappAiService unmetered turns with a trace', () => {
       redis as any,
       noQueue as any,
       chatAiStateMock as any,
+      makeAiService() as any,
     );
     global.fetch = jest
       .fn()
@@ -4068,6 +4156,7 @@ describe('WhatsappAiService unmetered turns with a trace', () => {
       redis as any,
       noQueue as any,
       chatAiStateMock as any,
+      makeAiService() as any,
     );
     global.fetch = jest
       .fn()
@@ -4159,6 +4248,7 @@ describe('WhatsappAiService unmetered turns with a trace', () => {
         redis as any,
         queue as any,
         chatAiStateMock as any,
+        makeAiService() as any,
       );
       const outcomes: (string | undefined)[] = [];
       for (const [id, body] of [
@@ -4326,6 +4416,7 @@ describe('WhatsappAiService labels, fixed lines and cards', () => {
       redis as any,
       noQueue as any,
       chatAiStateMock as any,
+      makeAiService() as any,
     );
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -6216,5 +6307,275 @@ describe('turn read helpers', () => {
         'Noted.\n\n[STOP_CODE] [STOP] [STOP_CONFIRMATION] [LISTING_CARDS] [LISTING_CARD: Bay Sail, unit 2804]',
       ),
     ).toBe('Noted.');
+  });
+});
+
+describe('WhatsappAiService on a company AI key', () => {
+  let neither: jest.SpyInstance;
+  beforeEach(() => {
+    neither = readsNeither();
+  });
+  afterEach(() => neither.mockRestore());
+  const originalFetch = global.fetch;
+  const noQueue = { getJob: jest.fn(), add: jest.fn() };
+  const newTrace = (): TurnTrace => ({ llmCalls: [], toolCalls: [] });
+  const byokRow = (overrides: Record<string, unknown> = {}) => ({
+    id: 'settings-1',
+    companyId: 'company-1',
+    byokEnabled: true,
+    provider: 'openai',
+    model: 'gpt-test',
+    keyCiphertext: 'v1.stored',
+    keyLast4: 'abcd',
+    status: 'valid',
+    ...overrides,
+  });
+
+  const build = (
+    row: Record<string, unknown> | null,
+    tier: SubscriptionTier = SubscriptionTier.PRO,
+    decrypted: string | null = 'sk-company-key',
+  ) => {
+    const repo = makeMockRepo(null, tier);
+    repo.consumeConversationCredit.mockResolvedValue({
+      allowed: true,
+      charged: false,
+      conversationId: 'cv1',
+    });
+    const settingsRepo = {
+      findOne: jest.fn().mockResolvedValue(row),
+      query: jest.fn().mockResolvedValue([[{ id: 'settings-1' }], 1]),
+    };
+    const notifications = { create: jest.fn().mockResolvedValue({}) };
+    const email = { sendAiKeyFailed: jest.fn().mockResolvedValue(undefined) };
+    const ai = new AiService(
+      settingsRepo as any,
+      {
+        find: jest
+          .fn()
+          .mockResolvedValue([
+            { id: 'admin-1', email: 'admin@example.com', name: 'Test Admin' },
+          ]),
+      } as any,
+      { decrypt: jest.fn().mockReturnValue(decrypted) } as any,
+      notifications as any,
+      email as any,
+    );
+    const service = new WhatsappAiService(
+      repo as any,
+      makeMockStore() as any,
+      makeMockBuilder('system prompt') as any,
+      makeMockEmail() as any,
+      makeMockRedis() as any,
+      noQueue as any,
+      chatAiStateMock as any,
+      ai,
+    );
+    return { repo, settingsRepo, notifications, email, ai, service };
+  };
+
+  const turn = (service: WhatsappAiService, trace = newTrace()) =>
+    service.runTurn(
+      'company-1',
+      'user-1',
+      'c1',
+      ['m1'],
+      'hello',
+      jest.fn().mockResolvedValue({}),
+      undefined,
+      { trace },
+    );
+
+  beforeEach(() => {
+    process.env.AI_API_KEY = 'hosted-key';
+    process.env.AI_BASE_URL = 'http://localhost:11434';
+    process.env.AI_MODEL = 'hosted-model';
+    process.env.AI_EXTRA_BODY = '{"top_k":20}';
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    delete process.env.AI_API_KEY;
+    delete process.env.AI_BASE_URL;
+    delete process.env.AI_MODEL;
+    delete process.env.AI_EXTRA_BODY;
+  });
+
+  it('runs on the company key with fixed settings and opens an uncharged window', async () => {
+    const { repo, service } = build(byokRow());
+    global.fetch = jest.fn().mockResolvedValue(mockTextResponse('Hi')) as any;
+    const trace = newTrace();
+
+    await turn(service, trace);
+
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(init.headers.Authorization).toBe('Bearer sk-company-key');
+    const body = JSON.parse(init.body);
+    expect(body.model).toBe('gpt-test');
+    expect(body.max_completion_tokens).toBe(8192);
+    for (const key of ['temperature', 'top_p', 'top_k', 'max_tokens']) {
+      expect(body).not.toHaveProperty(key);
+    }
+    expect(repo.getCreditUsage).not.toHaveBeenCalled();
+    expect(repo.consumeConversationCredit).toHaveBeenCalledWith(
+      'company-1',
+      'user-1',
+      'c1',
+      expect.any(Number),
+      expect.anything(),
+      { charge: false },
+    );
+    expect(trace.creditCharged).toBe(false);
+    expect(trace.outcome).toBe('replied');
+  });
+
+  it('replies on the company key even when the credit allowance is used up', async () => {
+    const { repo, service } = build(byokRow());
+    repo.getCreditUsage.mockResolvedValue({ used: 10000, openWindows: 0 });
+    global.fetch = jest.fn().mockResolvedValue(mockTextResponse('Hi')) as any;
+    const trace = newTrace();
+
+    await turn(service, trace);
+
+    expect(trace.outcome).toBe('replied');
+  });
+
+  it('falls back to the metered hosted model after a downgrade to Free', async () => {
+    const { repo, service } = build(byokRow(), SubscriptionTier.FREE);
+    repo.consumeConversationCredit.mockResolvedValue({
+      allowed: true,
+      charged: true,
+      conversationId: 'cv1',
+    });
+    global.fetch = jest.fn().mockResolvedValue(mockTextResponse('Hi')) as any;
+
+    await turn(service);
+
+    expect((global.fetch as jest.Mock).mock.calls[0][0]).toBe(
+      'http://localhost:11434/chat/completions',
+    );
+    expect(repo.consumeConversationCredit).toHaveBeenCalledWith(
+      'company-1',
+      'user-1',
+      'c1',
+      50,
+      expect.anything(),
+      { charge: true },
+    );
+  });
+
+  it.each([
+    ['a status that is not valid', byokRow({ status: 'invalid_key' }), 'sk'],
+    ['a key that does not decrypt', byokRow(), null],
+  ])(
+    'refuses the turn on %s and never uses the hosted model',
+    async (_label, row, decrypted) => {
+      const { service } = build(row, SubscriptionTier.PRO, decrypted);
+      global.fetch = jest.fn() as any;
+      const trace: Record<string, unknown> = {};
+
+      await service.handleIncomingMessage(
+        {
+          id: 'm1',
+          chatId: 'c1',
+          body: 'hello',
+          fromMe: false,
+          isGroup: false,
+          timestamp: Math.floor(Date.now() / 1000),
+          senderId: 's1',
+        },
+        'company-1',
+        'user-1',
+        { trace },
+      );
+
+      expect(trace.outcome).toBe('no_api_key');
+      expect(global.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('resolves the provider once per turn', async () => {
+    const { ai, service } = build(byokRow());
+    const resolve = jest.spyOn(ai, 'resolve');
+    global.fetch = jest.fn().mockResolvedValue(mockTextResponse('Hi')) as any;
+
+    await turn(service);
+
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a rejected key once, alerts the admins and never keeps the provider body', async () => {
+    const { settingsRepo, notifications, email, service } = build(byokRow());
+    const logged = jest.spyOn(Logger.prototype, 'error');
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      headers: { get: () => null },
+      text: async () =>
+        '{"error":{"code":"invalid_api_key","message":"Incorrect API key provided: sk-secret-tail"}}',
+    }) as any;
+    const trace = newTrace();
+
+    await turn(service, trace);
+
+    expect(settingsRepo.query).toHaveBeenCalledWith(
+      expect.stringContaining(`"key_ciphertext" = $2 AND "model" = $4`),
+      [
+        'company-1',
+        'v1.stored',
+        'invalid_key',
+        'gpt-test',
+        ['valid', 'quota_exhausted'],
+      ],
+    );
+    expect(notifications.create).toHaveBeenCalledWith(
+      'company-1',
+      expect.objectContaining({ userId: 'admin-1', type: 'AI_KEY_FAILED' }),
+    );
+    expect(email.sendAiKeyFailed).toHaveBeenCalledWith(
+      { email: 'admin@example.com', name: 'Test Admin' },
+      expect.any(String),
+    );
+    expect(trace.llmCalls[0].error).toBe('HTTP 401 from openai');
+    expect(JSON.stringify(trace)).not.toContain('sk-secret-tail');
+    for (const call of logged.mock.calls) {
+      expect(JSON.stringify(call)).not.toContain('sk-secret-tail');
+    }
+    logged.mockRestore();
+  });
+
+  it('sends no alert when the failing key is no longer the stored one', async () => {
+    const { settingsRepo, notifications, service } = build(byokRow());
+    settingsRepo.query.mockResolvedValue([[], 0]);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      headers: { get: () => null },
+      text: async () => '{}',
+    }) as any;
+
+    await turn(service);
+
+    expect(settingsRepo.query).toHaveBeenCalled();
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('reports byok and never the hosted address or model in the config', async () => {
+    const { service } = build(byokRow());
+    const config = await service.getConfig('company-1');
+    expect(config).toEqual({ enabled: true, keyConfigured: true, byok: true });
+  });
+
+  it.each([
+    ['quota_exhausted', true],
+    ['invalid_key', false],
+    ['model_unavailable', false],
+  ])('reports keyConfigured for status %s as %s', async (status, expected) => {
+    const { service } = build(byokRow({ status }));
+    const config = await service.getConfig('company-1');
+    expect(config.keyConfigured).toBe(expected);
   });
 });

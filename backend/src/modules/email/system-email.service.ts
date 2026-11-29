@@ -6,7 +6,9 @@ import { envString } from '@shared/utils/env.util';
 import { User } from '../users/entities/user.entity';
 import { Role } from '../../shared/enums/roles.enum';
 import { EmailPreferencesService } from './email-preferences.service';
+import { AI_KEY_PAGE_PATH } from '../ai/ai.constants';
 import {
+  aiKeyFailedEmail,
   downgradeCancelledEmail,
   downgradeRequestedEmail,
   inviteEmail,
@@ -133,6 +135,21 @@ export class SystemEmailService {
         role,
         companyName,
         loginUrl: `${appUrl()}/login`,
+      }),
+    );
+  }
+
+  /** A stored company AI key failed; sent to each admin at their own login email. */
+  async sendAiKeyFailed(
+    recipient: { email: string; name: string },
+    detail: string,
+  ): Promise<void> {
+    await this.send(
+      recipient.email,
+      aiKeyFailedEmail({
+        name: recipient.name,
+        detail,
+        settingsUrl: `${appUrl()}${AI_KEY_PAGE_PATH}`,
       }),
     );
   }

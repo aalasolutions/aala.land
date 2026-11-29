@@ -30,6 +30,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { BillingModule } from '../billing/billing.module';
 import { RedisModule } from '../redis/redis.module';
 import { EncryptionModule } from '../encryption/encryption.module';
+import { AiModule } from '../ai/ai.module';
 import { RecordHistoryModule } from '../record-history/record-history.module';
 import { WhatsappBillingListener } from './whatsapp-billing.listener';
 import { AiConversationRetentionCron } from './ai-conversation-retention.cron';
@@ -57,6 +58,7 @@ import {
     BillingModule,
     RedisModule,
     EncryptionModule,
+    AiModule,
     RecordHistoryModule,
     StoragePurgeModule,
     BullModule.registerQueue({

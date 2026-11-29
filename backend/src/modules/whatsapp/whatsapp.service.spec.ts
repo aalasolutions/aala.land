@@ -29,6 +29,7 @@ describe('WhatsappService', () => {
     getCreditUsage: jest.Mock;
     persistEnabled: jest.Mock;
     isEnabledFor: jest.Mock;
+    getConfig: jest.Mock;
     clearUserState: jest.Mock;
     clearPromptCache: jest.Mock;
   };
@@ -59,6 +60,9 @@ describe('WhatsappService', () => {
       getCreditUsage: jest.fn(),
       persistEnabled: jest.fn().mockResolvedValue(undefined),
       isEnabledFor: jest.fn().mockResolvedValue(true),
+      getConfig: jest
+        .fn()
+        .mockResolvedValue({ enabled: true, keyConfigured: true, byok: false }),
       clearUserState: jest.fn().mockResolvedValue(undefined),
       clearPromptCache: jest.fn(),
     };
@@ -524,26 +528,21 @@ describe('WhatsappService', () => {
       expect(ai.persistEnabled).toHaveBeenCalledWith('company-1', false);
     });
 
-    it('reports the key as configured only when host, key and model resolve', async () => {
-      const saved = { ...process.env };
-      process.env.AI_BASE_URL = 'http://h';
-      process.env.AI_API_KEY = 'k';
-      delete process.env.AI_MODEL;
-      try {
-        await service.toggleAi('user-1', 'company-1', true);
-        expect(gateway.emitAi).toHaveBeenLastCalledWith('user-1', {
-          enabled: true,
-          keyConfigured: false,
-        });
-        process.env.AI_MODEL = 'm';
-        await service.toggleAi('user-1', 'company-1', true);
-        expect(gateway.emitAi).toHaveBeenLastCalledWith('user-1', {
-          enabled: true,
-          keyConfigured: true,
-        });
-      } finally {
-        process.env = saved;
-      }
+    it('announces whether the resolved provider is configured and whether it is the company key', async () => {
+      ai.getConfig.mockResolvedValue({
+        enabled: false,
+        keyConfigured: false,
+        byok: true,
+      });
+
+      await service.toggleAi('user-1', 'company-1', true);
+
+      expect(ai.getConfig).toHaveBeenCalledWith('company-1');
+      expect(gateway.emitAi).toHaveBeenLastCalledWith('user-1', {
+        enabled: true,
+        keyConfigured: false,
+        byok: true,
+      });
     });
 
     it('propagates a failed persist and announces nothing', async () => {

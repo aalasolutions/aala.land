@@ -1,39 +1,13 @@
 import { randomUUID } from 'crypto';
 import type { OptLanguage } from './whatsapp-ai-opt-out';
+import type { ChatCompletion } from '../ai/ai-types';
 
-export interface ToolCall {
-  id: string;
-  type: string;
-  function: { name: string; arguments: string };
-}
-
-export interface ChatMessage {
-  role: string;
-  content: string | null;
-  tool_calls?: ToolCall[];
-  // Hosts name the reasoning field differently; read only for the trace.
-  reasoning?: string | null;
-  reasoning_content?: string | null;
-}
-
-export interface ChatCompletion {
-  choices: Array<{ message: ChatMessage; finish_reason?: string | null }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
-}
-
-export interface ToolDefinition {
-  type: string;
-  function: {
-    name: string;
-    description: string;
-    parameters: {
-      type: string;
-      properties: Record<string, unknown>;
-      required: string[];
-      additionalProperties?: boolean;
-    };
-  };
-}
+export type {
+  ChatCompletion,
+  ChatMessage,
+  ToolCall,
+  ToolDefinition,
+} from '../ai/ai-types';
 
 export const DIRECT_CONTACT_RESPONSE =
   "I'm unable to process this request. Please contact our office directly.";

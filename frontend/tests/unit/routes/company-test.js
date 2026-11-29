@@ -116,4 +116,20 @@ module('Unit | Route | company', function (hooks) {
     assert.strictEqual(controller.aiSuccessMsg, '');
     assert.strictEqual(controller.aiErrorMsg, '');
   });
+
+  test('a failed key settings load is flagged, not shown as no key', function (assert) {
+    const failed = setup(this, {
+      company: COMPANY,
+      aiKeyConfig: null,
+      aiKeyLoadFailed: true,
+      ai: { byok: true, keyConfigured: false },
+    });
+    assert.true(failed.aiKeyLoadFailed);
+    assert.strictEqual(failed.aiKeyConfig, null);
+    assert.true(failed.byok);
+    assert.false(failed.aiKeyConfigured);
+
+    const loaded = setup(this, { company: COMPANY, aiKeyConfig: null });
+    assert.false(loaded.aiKeyLoadFailed);
+  });
 });

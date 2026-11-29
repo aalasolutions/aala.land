@@ -364,6 +364,73 @@ describe('WhatsappAiRepositoryService', () => {
       expect(repos.txUsageRepo.increment).not.toHaveBeenCalled();
     });
 
+    it('opens an uncharged window without the allowance or the usage row when charge is off', async () => {
+      repos.usageQb.getOne.mockResolvedValue({ creditsUsed: 50 });
+      repos.conversationQb.getOne.mockResolvedValue(null);
+
+      const result = await service.consumeConversationCredit(
+        'c1',
+        'u1',
+        'chat1',
+        50,
+        PERIOD,
+        { charge: false },
+      );
+
+      expect(result).toEqual({
+        allowed: true,
+        charged: false,
+        conversationId: 'conv-1',
+      });
+      expect(repos.txConversationRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ charged: false, periodStart: PERIOD.start }),
+      );
+      expect(repos.usageQb.getOne).not.toHaveBeenCalled();
+      expect(repos.txUsageRepo.increment).not.toHaveBeenCalled();
+    });
+
+    it('reuses only a charged window on a metered turn', async () => {
+      repos.usageQb.getOne.mockResolvedValue({ creditsUsed: 0 });
+      repos.conversationQb.getOne.mockResolvedValue(null);
+
+      const result = await consume();
+
+      expect(repos.conversationQb.andWhere).toHaveBeenCalledWith(
+        'c.charged = true',
+      );
+      expect(result.charged).toBe(true);
+      expect(repos.txUsageRepo.increment).toHaveBeenCalledTimes(1);
+    });
+
+    it('reuses any open window on an uncharged turn', async () => {
+      repos.conversationQb.getOne.mockResolvedValue({ id: 'open-1' });
+
+      const result = await service.consumeConversationCredit(
+        'c1',
+        'u1',
+        'chat1',
+        50,
+        PERIOD,
+        { charge: false },
+      );
+
+      expect(result.conversationId).toBe('open-1');
+      expect(repos.conversationQb.andWhere).not.toHaveBeenCalledWith(
+        'c.charged = true',
+      );
+    });
+
+    it('marks a metered window as charged', async () => {
+      repos.usageQb.getOne.mockResolvedValue({ creditsUsed: 0 });
+      repos.conversationQb.getOne.mockResolvedValue(null);
+
+      await consume();
+
+      expect(repos.txConversationRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ charged: true }),
+      );
+    });
+
     it('takes a company-scoped advisory lock before any period-dependent work', async () => {
       repos.usageQb.getOne.mockResolvedValue({ creditsUsed: 0 });
 
@@ -556,6 +623,15 @@ describe('WhatsappAiRepositoryService', () => {
       const result = await service.getAgentCreditBreakdown('c1', PERIOD.start);
       expect(result).toEqual([]);
       expect(repos.userRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('counts only charged windows as credits', async () => {
+      repos.qb.getRawMany.mockResolvedValue([]);
+      await service.getAgentCreditBreakdown('c1', PERIOD.start);
+      expect(repos.qb.addSelect).toHaveBeenCalledWith(
+        'COUNT(*) FILTER (WHERE c.charged)',
+        'credits',
+      );
     });
 
     it('resolves agent names and sorts by credits spent', async () => {
