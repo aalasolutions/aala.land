@@ -10,6 +10,7 @@ import {
 } from 'land/utils/whatsapp-disconnect-reasons';
 import { REPLY_WINDOW_MS, formatRemaining } from 'land/utils/reply-window';
 import { formatShortTime } from 'land/utils/local-date';
+import { AI_KEY_BROKEN, byokUsageLabel } from 'land/utils/ai-usage';
 import { isIgnoredChat } from 'land/services/whatsapp';
 import { mediaLabel } from 'land/utils/wa-media-label';
 import { isRetryableSend } from 'land/utils/wa-outbound-media';
@@ -111,8 +112,16 @@ export default class WhatsappController extends Controller {
     return this.isCompanyAdmin && this.aiKeyConfigured;
   }
 
+  // A quota-exhausted key stays configured, so the status names it as failing.
+  get aiKeyFailing() {
+    return this.aiKeyStatus === 'quota_exhausted';
+  }
+
   get aiToggleTooltip() {
     if (!this.isCompanyAdmin) return 'Only Company Admin can toggle AI';
+    if (this.byok && (!this.aiKeyConfigured || this.aiKeyFailing)) {
+      return AI_KEY_BROKEN;
+    }
     return this.aiKeyConfigured
       ? 'Toggle AI auto-reply'
       : 'No AI key configured';
@@ -140,6 +149,8 @@ export default class WhatsappController extends Controller {
   @tracked creditsLimit = null;
   @tracked creditsUsed = null;
   @tracked creditsResetsAt = null;
+  @tracked byok = false;
+  @tracked aiKeyStatus = null;
   @tracked openWindows = null;
 
   @tracked messageText = '';
@@ -181,6 +192,13 @@ export default class WhatsappController extends Controller {
 
 
   get creditUsageLabel() {
+    if (this.byok) {
+      return byokUsageLabel(
+        this.aiKeyConfigured,
+        this.aiKeyStatus,
+        this.isCompanyAdmin,
+      );
+    }
     if (this.creditsLimit === null) return null;
     return `${this.creditsUsed ?? 0}/${this.creditsLimit} AI credits`;
   }
@@ -443,6 +461,8 @@ export default class WhatsappController extends Controller {
       this.creditsLimit = ai.creditsLimit ?? null;
       this.creditsUsed = ai.creditsUsed ?? null;
       this.creditsResetsAt = ai.creditsResetsAt ?? null;
+      this.byok = ai.byok === true;
+      this.aiKeyStatus = ai.keyStatus ?? null;
       this.openWindows = ai.openWindows ?? null;
     } catch (err) {
       console.error('WhatsApp setup failed', err);
@@ -814,6 +834,8 @@ export default class WhatsappController extends Controller {
       this.aiKeyConfigured = data.keyConfigured;
     if (data.creditsUsed !== undefined) this.creditsUsed = data.creditsUsed;
     if (data.creditsLimit !== undefined) this.creditsLimit = data.creditsLimit;
+    if (data.byok !== undefined) this.byok = data.byok;
+    if (data.keyStatus !== undefined) this.aiKeyStatus = data.keyStatus;
     if (data.openWindows !== undefined) this.openWindows = data.openWindows;
   }
 

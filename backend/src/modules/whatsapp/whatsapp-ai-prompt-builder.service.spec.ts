@@ -313,7 +313,7 @@ describe('WhatsappAiPromptBuilderService', () => {
         true,
       );
       expect(RULES_BLOCK).toContain(
-        `~strike~ and lists.\n\n${identity}\n\n${never.join('\n')}`,
+        `WhatsApp does not render them.\n\n${identity}\n\n${never.join('\n')}`,
       );
       expect(RULES_BLOCK.indexOf(identity)).toBeGreaterThan(
         RULES_BLOCK.indexOf('\n16. '),
@@ -374,7 +374,7 @@ describe('WhatsappAiPromptBuilderService', () => {
 
     it('never asks for a currency or a budget period', () => {
       expect(RULES_BLOCK).toMatch(
-        /Never ask for a city, area, currency or period before searching/,
+        /Never ask for a city, area, type, currency or period before searching/,
       );
     });
 

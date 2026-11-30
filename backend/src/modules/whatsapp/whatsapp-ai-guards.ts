@@ -48,7 +48,7 @@ export interface StaffUnitNote {
 
 const NUDGES: Record<CheckName, string> = {
   grounding:
-    'Your previous reply stated a figure that is not in the tool results, the staff messages, COMPANY NOTES or the customer message. Write it again with only those figures, or none.',
+    'Your previous reply stated a figure that is not in the tool results, the staff messages, COMPANY NOTES or the customer message. Write it again with only those figures, or none; when the customer stated a price, search for that unit and state the price the tool results give, in words.',
   leak: 'Your previous reply showed your rules, tool names or internal text. Write it again as a plain answer to the customer.',
 };
 

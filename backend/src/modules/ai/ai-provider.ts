@@ -1,6 +1,105 @@
 import { envFloat, envInt, envString } from '@shared/utils/env.util';
-import type { ChatMessage, ToolDefinition } from './whatsapp-ai-filter';
-import type { AiHistoryMessage } from './wa-types';
+import type {
+  AiHistoryMessage,
+  ChatCompletion,
+  ChatMessage,
+  ToolDefinition,
+} from './ai-types';
+
+export const BYOK_PROVIDERS = ['openai', 'anthropic', 'gemini'] as const;
+
+export type ByokProviderName = (typeof BYOK_PROVIDERS)[number];
+
+export const AI_KEY_STATUSES = [
+  'valid',
+  'invalid_key',
+  'model_unavailable',
+  'quota_exhausted',
+] as const;
+
+export type AiKeyStatus = (typeof AI_KEY_STATUSES)[number];
+
+export type AiKeyFailure = Exclude<AiKeyStatus, 'valid'>;
+
+// Written by the transport on every call; callers extend it with their own trace fields.
+export interface AiCallTrace {
+  attempts: number;
+  result:
+    | 'ok'
+    | 'not_configured'
+    | 'http_error'
+    | 'retries_exhausted'
+    | 'out_of_time'
+    | 'threw';
+  httpStatus?: number;
+  error?: string;
+  failure?: AiKeyFailure;
+  errorCode?: string;
+  toolsRejected?: boolean;
+}
+
+export interface CompletionRequest {
+  messages: AiHistoryMessage[];
+  tools: ToolDefinition[];
+  allowTools: boolean;
+  nudged: boolean;
+  purpose?: 'turn' | 'classifier' | 'summary';
+  forceTool?: string;
+}
+
+export interface CallLimits {
+  timeoutMs?: number;
+  maxRetries?: number;
+}
+
+export interface AiModelOption {
+  id: string;
+  name: string;
+  maxInputTokens: number | null;
+  maxOutputTokens: number | null;
+}
+
+export type AiCheckOutcome =
+  | 'ok'
+  | AiKeyFailure
+  | 'no_tools'
+  | 'rejected'
+  | 'unreachable';
+
+// One strategy per provider; the loop only ever sees OpenAI chat format in and out.
+export interface AiProvider {
+  readonly kind: 'hosted' | ByokProviderName;
+  readonly label: string;
+  readonly companyId: string;
+  readonly byok: boolean;
+  readonly model: string;
+  readonly keyCiphertext: string | null;
+  readonly warnings: readonly string[];
+  isConfigured(): boolean;
+  complete(
+    request: CompletionRequest,
+    trace: AiCallTrace,
+    deadline: number,
+    limits?: CallLimits,
+  ): Promise<ChatCompletion | null>;
+  listModels(): Promise<AiModelOption[]>;
+  check(): Promise<AiCheckOutcome>;
+  reasoningText(message: ChatMessage): string | null;
+  toolCallTextPattern(): RegExp | null;
+}
+
+// Thrown by model listing; carries the outcome only, never the provider's body.
+export class AiProviderError extends Error {
+  readonly name = 'AiProviderError';
+  constructor(
+    readonly outcome: Exclude<AiCheckOutcome, 'ok'>,
+    readonly httpStatus?: number,
+  ) {
+    super(
+      `AI provider request failed: ${outcome}${httpStatus ? ` (HTTP ${httpStatus})` : ''}`,
+    );
+  }
+}
 
 export type AiProviderProfileName =
   | 'openai-compatible'
@@ -129,7 +228,7 @@ export interface AiProviderSettings {
   extraBody: string | undefined;
 }
 
-export interface AiProvider {
+export interface HostedAiConfig {
   profile: AiProviderProfile;
   host: string;
   apiKey: string;
@@ -143,9 +242,7 @@ export interface AiProvider {
   warnings: string[];
 }
 
-export type AiProviderSource = (companyId: string) => AiProviderSettings;
-
-const envProviderSource: AiProviderSource = () => ({
+export const hostedSettingsFromEnv = (): AiProviderSettings => ({
   profile: envString('AI_PROVIDER_PROFILE'),
   host: envString('AI_BASE_URL'),
   apiKey: envString('AI_API_KEY'),
@@ -201,7 +298,9 @@ export function parseExtraBody(
   return { body, warnings };
 }
 
-export function buildAiProvider(settings: AiProviderSettings): AiProvider {
+export function buildHostedConfig(
+  settings: AiProviderSettings,
+): HostedAiConfig {
   const warnings: string[] = [];
   let name = DEFAULT_AI_PROVIDER_PROFILE;
   if (settings.profile) {
@@ -243,28 +342,13 @@ export function buildAiProvider(settings: AiProviderSettings): AiProvider {
   };
 }
 
-// The one place a turn learns its provider; a per-company source can replace the env one.
-export function resolveAiProvider(
-  companyId: string,
-  source: AiProviderSource = envProviderSource,
-): Promise<AiProvider> {
-  return Promise.resolve(buildAiProvider(source(companyId)));
-}
-
-export function isAiProviderConfigured(provider: AiProvider): boolean {
-  return !!provider.host && !!provider.apiKey && !!provider.model;
-}
-
-export interface CompletionRequestInput {
-  messages: AiHistoryMessage[];
-  tools: ToolDefinition[];
-  allowTools: boolean;
-  nudged: boolean;
+export function isHostedConfigured(config: HostedAiConfig): boolean {
+  return !!config.host && !!config.apiKey && !!config.model;
 }
 
 export function buildCompletionBody(
-  provider: AiProvider,
-  input: CompletionRequestInput,
+  provider: HostedAiConfig,
+  input: CompletionRequest,
 ): Record<string, unknown> {
   const { profile } = provider;
   const body: Record<string, unknown> = {
@@ -298,7 +382,7 @@ export function buildCompletionBody(
 }
 
 export function reasoningText(
-  profile: AiProviderProfile,
+  profile: Pick<AiProviderProfile, 'reasoningFields'>,
   message: ChatMessage,
 ): string | null {
   const fields = message as unknown as Record<string, unknown>;

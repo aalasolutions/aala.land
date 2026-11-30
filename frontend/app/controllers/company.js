@@ -13,6 +13,7 @@ import {
 } from '../utils/local-date';
 import { creditDisplayAmount } from '../utils/billing-credit';
 import { regionNameFor } from '../utils/region-name';
+import { byokUsageLabel, parseAiUsage } from '../utils/ai-usage';
 
 const REFUND_TERMS_PERIOD_END =
   'I agree that the days I have already used are not refunded.';
@@ -58,6 +59,11 @@ export default class CompanyController extends Controller {
   @tracked aiErrorMsg = '';
   @tracked creditsLimit = null;
   @tracked creditsUsed = null;
+  @tracked byok = false;
+  @tracked aiKeyConfigured = false;
+  @tracked aiKeyStatus = null;
+  @tracked aiKeyConfig = null;
+  @tracked aiKeyLoadFailed = false;
   @tracked creditsResetsAt = null;
   @tracked creditAgents = [];
 
@@ -245,6 +251,13 @@ export default class CompanyController extends Controller {
   }
 
   get creditUsageLabel() {
+    if (this.byok) {
+      return byokUsageLabel(
+        this.aiKeyConfigured,
+        this.aiKeyStatus,
+        this.isCompanyAdmin,
+      );
+    }
     if (this.creditsLimit === null) return null;
     const used = this.creditsUsed ?? 0;
     let suffix = '';
@@ -354,6 +367,7 @@ export default class CompanyController extends Controller {
       { id: 'general', label: 'General' },
       { id: 'regions', label: 'Manage Regions' },
       { id: 'ai', label: 'AI Settings' },
+      ...(this.isCompanyAdmin ? [{ id: 'ai-key', label: 'Your AI key' }] : []),
       { id: 'billing', label: 'Billing' },
     ];
   }
@@ -368,6 +382,22 @@ export default class CompanyController extends Controller {
 
   @action setTab(tab) {
     this.tab = tab;
+  }
+
+  // A key change can switch the meter between credits and unlimited.
+  @action async refreshAiUsage(config) {
+    this.aiKeyConfig = config;
+    try {
+      const usage = parseAiUsage(await this.whatsapp.getAi());
+      this.byok = usage.byok;
+      this.aiKeyConfigured = usage.keyConfigured;
+      this.aiKeyStatus = usage.keyStatus;
+      this.creditsLimit = usage.creditsLimit;
+      this.creditsUsed = usage.creditsUsed;
+      this.creditsResetsAt = usage.creditsResetsAt;
+    } catch (error) {
+      console.error('[COMPANY] AI usage refresh failed', error?.message);
+    }
   }
 
   @action setAIPrompt(value) {

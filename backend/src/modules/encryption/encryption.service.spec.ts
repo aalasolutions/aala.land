@@ -26,6 +26,31 @@ describe('EncryptionService', () => {
       .spyOn((service as any).logger, 'error')
       .mockImplementation(() => undefined);
 
+  describe('AI key family', () => {
+    const AI_ENV = 'AI_KEY_ENC_KEY';
+    let originalAiKey: string | undefined;
+    beforeEach(() => {
+      originalAiKey = process.env[AI_ENV];
+      process.env[AI_ENV] = validKey();
+    });
+    afterEach(() => {
+      if (originalAiKey === undefined) delete process.env[AI_ENV];
+      else process.env[AI_ENV] = originalAiKey;
+    });
+
+    it('round-trips with its own key and never opens with the WhatsApp key', () => {
+      jest.spyOn((service as any).logger, 'error').mockImplementation();
+      const payload = service.encrypt('sk-company-key', AI_ENV);
+      expect(service.decrypt(payload, AI_ENV)).toBe('sk-company-key');
+      expect(service.decrypt(payload)).toBeNull();
+    });
+
+    it('names the AI key when it is missing', () => {
+      delete process.env[AI_ENV];
+      expect(() => service.encrypt('x', AI_ENV)).toThrow(/AI_KEY_ENC_KEY/);
+    });
+  });
+
   describe('encrypt', () => {
     it('emits the versioned four-part format', () => {
       const payload = service.encrypt('EAAG-secret-token');

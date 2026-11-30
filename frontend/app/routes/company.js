@@ -1,11 +1,13 @@
 import AuthenticatedRoute from './authenticated';
 import { service } from '@ember/service';
 import { safeJson } from '../utils/safe-json';
+import { parseAiUsage } from '../utils/ai-usage';
 
 export default class CompanyRoute extends AuthenticatedRoute {
   @service auth;
   @service region;
   @service whatsapp;
+  @service aiProvider;
 
   async model() {
     if (this.auth.currentUser?.role === 'super_admin') return null;
@@ -21,6 +23,7 @@ export default class CompanyRoute extends AuthenticatedRoute {
       aiSettings,
       billingResult,
       billingHistoryResult,
+      aiKey,
     ] = await Promise.all([
       this.auth.fetchJson(`/companies/${companyId}`),
       fetch(`${this.auth.apiBase}/companies/regions`)
@@ -40,6 +43,12 @@ export default class CompanyRoute extends AuthenticatedRoute {
       isCompanyAdmin
         ? safeJson(this.auth, '/billing/history?page=1&limit=50', 'COMPANY')
         : Promise.resolve(null),
+      isCompanyAdmin
+        ? this.aiProvider.get().then(
+            (config) => ({ config, failed: false }),
+            () => ({ config: null, failed: true }),
+          )
+        : Promise.resolve({ config: null, failed: false }),
     ]);
 
     const company = companyResult.data || null;
@@ -47,23 +56,14 @@ export default class CompanyRoute extends AuthenticatedRoute {
     const regions = regionsData.flat || regionsData || [];
     const groupedRegions = regionsData.grouped || [];
 
-    let ai = {
-      aiPrompt: null,
-      creditsLimit: null,
-      creditsUsed: null,
-      creditsResetsAt: null,
-      creditAgents: [],
-    };
+    let ai = { aiPrompt: null, creditAgents: [], ...parseAiUsage(null) };
     if (aiSettings) {
       const [settings, aiData, creditsData] = aiSettings;
-      const aiInfo = aiData?.data ?? aiData;
       const credits = creditsData?.data ?? creditsData;
       ai = {
         aiPrompt: settings?.data?.aiPrompt ?? settings?.aiPrompt ?? null,
-        creditsLimit: aiInfo?.creditsLimit ?? null,
-        creditsUsed: aiInfo?.creditsUsed ?? null,
-        creditsResetsAt: aiInfo?.creditsResetsAt ?? null,
         creditAgents: credits?.agents ?? [],
+        ...parseAiUsage(aiData),
       };
     }
 
@@ -75,6 +75,8 @@ export default class CompanyRoute extends AuthenticatedRoute {
       ai,
       billing: billingResult,
       billingHistory: billingHistoryResult,
+      aiKeyConfig: aiKey.config,
+      aiKeyLoadFailed: aiKey.failed,
     };
   }
 
@@ -99,6 +101,11 @@ export default class CompanyRoute extends AuthenticatedRoute {
     controller.creditsUsed = model?.ai?.creditsUsed ?? null;
     controller.creditsResetsAt = model?.ai?.creditsResetsAt ?? null;
     controller.creditAgents = model?.ai?.creditAgents ?? [];
+    controller.byok = model?.ai?.byok ?? false;
+    controller.aiKeyConfigured = model?.ai?.keyConfigured ?? false;
+    controller.aiKeyStatus = model?.ai?.keyStatus ?? null;
+    controller.aiKeyConfig = model?.aiKeyConfig ?? null;
+    controller.aiKeyLoadFailed = model?.aiKeyLoadFailed === true;
     controller.aiSuccessMsg = '';
     controller.aiErrorMsg = '';
   }

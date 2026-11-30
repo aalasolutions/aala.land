@@ -3,10 +3,10 @@ import {
   parseExtraBody,
   AiProviderSettings,
   buildCompletionBody,
-  isAiProviderConfigured,
+  buildHostedConfig,
+  isHostedConfigured,
   reasoningText,
-  resolveAiProvider,
-} from './whatsapp-ai-provider';
+} from './ai-provider';
 
 const settings = (
   overrides: Partial<AiProviderSettings> = {},
@@ -24,49 +24,28 @@ const settings = (
   ...overrides,
 });
 
-describe('resolveAiProvider', () => {
-  it('asks its source for the company it resolves, so a per-company source can replace the env one', async () => {
-    const source = jest.fn((companyId: string) =>
-      settings({
-        profile:
-          companyId === 'co-a' ? 'anthropic-openai-compat' : 'gemma-vllm',
-      }),
-    );
-
-    const a = await resolveAiProvider('co-a', source);
-    const b = await resolveAiProvider('co-b', source);
-
-    expect(source).toHaveBeenCalledWith('co-a');
-    expect(source).toHaveBeenCalledWith('co-b');
-    expect(a.profile.name).toBe('anthropic-openai-compat');
-    expect(b.profile.name).toBe('gemma-vllm');
-  });
-
-  it('defaults to the openai-compatible profile', async () => {
-    const provider = await resolveAiProvider('co', () => settings());
+describe('buildHostedConfig', () => {
+  it('defaults to the openai-compatible profile', () => {
+    const provider = buildHostedConfig(settings());
     expect(provider.profile.name).toBe('openai-compatible');
     expect(provider.warnings).toEqual([]);
   });
 
-  it('takes the max-tokens field from settings only for the generic profile', async () => {
-    const generic = await resolveAiProvider('co', () =>
+  it('takes the max-tokens field from settings only for the generic profile', () => {
+    const generic = buildHostedConfig(
       settings({ maxTokensField: 'max_completion_tokens' }),
     );
-    const mistral = await resolveAiProvider('co', () =>
+    const mistral = buildHostedConfig(
       settings({ profile: 'mistral', maxTokensField: 'max_completion_tokens' }),
     );
     expect(generic.maxTokensField).toBe('max_completion_tokens');
     expect(mistral.maxTokensField).toBe('max_tokens');
   });
 
-  it('is configured only with a host, a key and a model', async () => {
+  it('is configured only with a host, a key and a model', () => {
+    expect(isHostedConfigured(buildHostedConfig(settings()))).toBe(true);
     expect(
-      isAiProviderConfigured(await resolveAiProvider('co', () => settings())),
-    ).toBe(true);
-    expect(
-      isAiProviderConfigured(
-        await resolveAiProvider('co', () => settings({ model: undefined })),
-      ),
+      isHostedConfigured(buildHostedConfig(settings({ model: undefined }))),
     ).toBe(false);
   });
 });
@@ -83,8 +62,8 @@ describe('buildCompletionBody', () => {
     },
   ];
 
-  it('sends neither temperature nor top_p to the Anthropic profile below 1', async () => {
-    const provider = await resolveAiProvider('co', () =>
+  it('sends neither temperature nor top_p to the Anthropic profile below 1', () => {
+    const provider = buildHostedConfig(
       settings({ profile: 'anthropic-openai-compat', temperature: 0.2 }),
     );
     const body = buildCompletionBody(provider, {
@@ -166,8 +145,8 @@ describe('parseExtraBody', () => {
 });
 
 describe('buildAiProvider warnings', () => {
-  it('warns that the Anthropic profile drops a temperature other than 1', async () => {
-    const provider = await resolveAiProvider('co', () =>
+  it('warns that the Anthropic profile drops a temperature other than 1', () => {
+    const provider = buildHostedConfig(
       settings({ profile: 'anthropic-openai-compat', temperature: 0.2 }),
     );
     expect(provider.warnings).toContain(

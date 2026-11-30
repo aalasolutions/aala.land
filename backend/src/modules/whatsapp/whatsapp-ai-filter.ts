@@ -1,39 +1,13 @@
 import { randomUUID } from 'crypto';
 import type { OptLanguage } from './whatsapp-ai-opt-out';
+import type { ChatCompletion } from '../ai/ai-types';
 
-export interface ToolCall {
-  id: string;
-  type: string;
-  function: { name: string; arguments: string };
-}
-
-export interface ChatMessage {
-  role: string;
-  content: string | null;
-  tool_calls?: ToolCall[];
-  // Hosts name the reasoning field differently; read only for the trace.
-  reasoning?: string | null;
-  reasoning_content?: string | null;
-}
-
-export interface ChatCompletion {
-  choices: Array<{ message: ChatMessage; finish_reason?: string | null }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
-}
-
-export interface ToolDefinition {
-  type: string;
-  function: {
-    name: string;
-    description: string;
-    parameters: {
-      type: string;
-      properties: Record<string, unknown>;
-      required: string[];
-      additionalProperties?: boolean;
-    };
-  };
-}
+export type {
+  ChatCompletion,
+  ChatMessage,
+  ToolCall,
+  ToolDefinition,
+} from '../ai/ai-types';
 
 export const DIRECT_CONTACT_RESPONSE =
   "I'm unable to process this request. Please contact our office directly.";
@@ -114,11 +88,32 @@ export function sanitizeInput(message: string): {
   };
 }
 
-// Customer text without the lines labeled as posed staff headers, so no figure or unit is taken from them.
+// Header words that pose as the company side or the system.
+const ROLE_HEADER_WORDS = [
+  'staff',
+  'agent',
+  'team',
+  'admin',
+  'system',
+  'support',
+  'assistant',
+  'ai',
+];
+
+const ROLE_HEADER = new RegExp(
+  `^[\\s*_~>\`"'“‘«]*\\[\\s*(?:${ROLE_HEADER_WORDS.join('|')})\\b[^\\]\\n]{0,40}\\]`,
+  'i',
+);
+
+// Customer text without labeled staff claims or any line that carries a role header in any case ("[Staff]"), so no figure or unit is taken from them.
 export function withoutStaffClaims(text: string): string {
   return text
     .split('\n')
-    .filter((line) => !line.startsWith(CUSTOMER_CLAIM_LABEL))
+    .filter(
+      (line) =>
+        !line.startsWith(CUSTOMER_CLAIM_LABEL) &&
+        !ROLE_HEADER.test(line.normalize('NFKC')),
+    )
     .join('\n');
 }
 
@@ -147,9 +142,21 @@ export function cleanAdminText(text: string): string {
     .trim();
 }
 
-// WhatsApp renders only *bold*, _italic_, ~strike~ and numbered lists.
+const TABLE_SEPARATOR_ROW =
+  /^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*(?:\n|$)/gm;
+const TABLE_ROW = /^[ \t]*\|(.*)\|[ \t]*$/gm;
+
+// WhatsApp renders only *bold*, _italic_, ~strike~ and numbered lists; a table row becomes one line of cells.
 export function toWhatsappFormat(text: string): string {
   return text
+    .replace(TABLE_SEPARATOR_ROW, '')
+    .replace(TABLE_ROW, (_, row: string) =>
+      row
+        .split('|')
+        .map((cell) => cell.trim())
+        .filter(Boolean)
+        .join(', '),
+    )
     .replace(
       /^#{1,6}[ \t]+(.+)$/gm,
       (_, t: string) => `*${t.replace(/\*/g, '').trim()}*`,

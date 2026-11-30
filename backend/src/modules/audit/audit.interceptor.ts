@@ -31,6 +31,9 @@ const SKIP_SEGMENTS = [
   'data-transfer',
 ];
 
+// PUT is audited only on these routes; other PUT routes stay unaudited.
+const AUDITED_PUT_SEGMENTS = ['ai/provider'];
+
 const ACTION_OVERRIDES: Record<string, AuditAction> = {
   login: AuditAction.LOGIN,
   logout: AuditAction.LOGOUT,
@@ -93,12 +96,17 @@ export class AuditInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest();
     const method = request.method;
 
-    if (!['POST', 'PATCH', 'DELETE'].includes(method)) {
-      return next.handle();
-    }
-
     const rawPath: string = request.path || request.url || '';
     const path = rawPath.replace(/^\/v1\//, '/').replace(/^\/+/, '');
+
+    const auditedPut =
+      method === 'PUT' &&
+      AUDITED_PUT_SEGMENTS.some(
+        (segment) => path === segment || path.startsWith(`${segment}/`),
+      );
+    if (!['POST', 'PATCH', 'DELETE'].includes(method) && !auditedPut) {
+      return next.handle();
+    }
 
     if (SKIP_SEGMENTS.some((skip) => path.startsWith(skip))) {
       return next.handle();
@@ -138,6 +146,7 @@ export class AuditInterceptor implements NestInterceptor {
       delete body.accessToken;
       delete body.refreshToken;
       delete body.token;
+      delete body.apiKey;
     }
 
     const ipAddress =

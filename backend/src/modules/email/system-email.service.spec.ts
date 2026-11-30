@@ -52,6 +52,36 @@ describe('SystemEmailService', () => {
     userRepo = module.get(getRepositoryToken(User));
   });
 
+  describe('AI key failed email', () => {
+    it('links a company admin to the AI key tab', async () => {
+      await service.sendAiKeyFailed(
+        { email: 'a@b.com', name: 'Jane' },
+        'Key rejected.',
+        true,
+      );
+      const arg = mail.sendMail.mock.calls[0][0];
+      expect(arg.html).toContain('Open Your AI key');
+      expect(arg.text).toContain(
+        'Open Your AI key: https://app.aala.land/company?tab=ai-key',
+      );
+    });
+
+    it('links any other admin to the Company page without the tab', async () => {
+      await service.sendAiKeyFailed(
+        { email: 'a@b.com', name: 'Jane' },
+        'Key rejected.',
+        false,
+      );
+      const arg = mail.sendMail.mock.calls[0][0];
+      expect(arg.html).toContain('Open Company page');
+      expect(arg.html).not.toContain('tab=ai-key');
+      expect(arg.text).toContain(
+        'Open Company page: https://app.aala.land/company',
+      );
+      expect(arg.text).not.toContain('tab=ai-key');
+    });
+  });
+
   describe('account emails', () => {
     it('sends welcome with both html and text', async () => {
       await service.sendWelcome({ email: 'a@b.com', name: 'Jane' });

@@ -1,0 +1,115 @@
+<div class="flex col gap-6" data-test-ai-key-panel>
+  {{#if this.loadFailed}}
+    <Woven::Card @title="Your AI key" data-test-ai-key-load-failed-card>
+      <p class="text-danger text-sm" data-test-ai-key-load-failed>
+        Could not load your AI key settings. Reload the page to try again.
+      </p>
+    </Woven::Card>
+  {{else if this.hasKey}}
+    <Woven::Card @title="Your AI key" data-test-ai-key-stored>
+      <Woven::DescList @horizontal={{true}}>
+        <div>
+          <dt>Provider</dt>
+          <dd data-test-ai-key-provider>{{this.providerName}}</dd>
+        </div>
+        <div>
+          <dt>Key</dt>
+          <dd data-test-ai-key-last4><bdi
+              dir="ltr"
+            >{{this.maskedKey}}</bdi></dd>
+        </div>
+        {{#unless this.isLocked}}
+          <div>
+            <dt>Model</dt>
+            <dd data-test-ai-key-model><bdi
+                dir="ltr"
+              >{{this.config.model}}</bdi></dd>
+          </div>
+          <div>
+            <dt>State</dt>
+            <dd>
+              <Woven::Tag
+                @variant={{if this.isEnabled "success" "secondary"}}
+                @text={{if this.isEnabled "On" "Off"}}
+                data-test-ai-key-enabled
+              />
+            </dd>
+          </div>
+          {{#if this.statusMessage}}
+            <div>
+              <dt>Status</dt>
+              <dd
+                class={{this.statusClass}}
+                data-test-ai-key-status={{this.config.status}}
+              >{{this.statusMessage}}</dd>
+            </div>
+          {{/if}}
+          {{#if this.checkedLabel}}
+            <div>
+              <dt>Checked</dt>
+              <dd data-test-ai-key-checked>{{this.checkedLabel}}</dd>
+            </div>
+          {{/if}}
+        {{/unless}}
+      </Woven::DescList>
+
+      {{#if this.isLocked}}
+        <p class="text-muted text-sm mt-4" data-test-ai-key-locked>
+          {{this.lockedSentence}}
+          Your key is stored but not used.
+        </p>
+      {{/if}}
+
+      {{#if this.errorMsg}}
+        <p class="text-danger text-sm mt-4" data-test-ai-key-action-error>
+          {{this.errorMsg}}
+        </p>
+      {{/if}}
+
+      <Woven::FormActions>
+        {{#unless this.isLocked}}
+          <Woven::Button
+            @variant="subtle"
+            @loading={{this.isBusy}}
+            data-test-ai-key-toggle
+            {{on "click" this.toggle}}
+          >
+            {{if this.isEnabled "Turn off" "Turn on"}}
+          </Woven::Button>
+        {{/unless}}
+        <Woven::Button
+          @variant="danger"
+          @disabled={{this.isBusy}}
+          data-test-ai-key-remove
+          {{on "click" this.openRemoveConfirm}}
+        >
+          Remove key
+        </Woven::Button>
+      </Woven::FormActions>
+    </Woven::Card>
+  {{else if this.isLocked}}
+    <Woven::Card @title="Your AI key" data-test-ai-key-locked-card>
+      <p class="text-muted text-sm" data-test-ai-key-locked>
+        {{this.lockedSentence}}
+      </p>
+    </Woven::Card>
+  {{/if}}
+
+  {{#unless (or this.isLocked this.loadFailed)}}
+    <AiKey::Form @config={{this.config}} @onSaved={{this.handleSaved}} />
+  {{/unless}}
+
+  <ConfirmModal
+    @open={{this.showRemoveConfirm}}
+    @title="Remove your AI key"
+    @message="The key is deleted and the AI goes back to the included credits."
+    @confirmText="Remove key"
+    @confirmingText="Removing..."
+    @confirmVariant="danger"
+    @cancelText="Keep key"
+    @isConfirming={{this.isBusy}}
+    @onClose={{this.closeRemoveConfirm}}
+    @onConfirm={{this.confirmRemove}}
+    data-test-ai-key-remove-confirm
+  />
+</div>

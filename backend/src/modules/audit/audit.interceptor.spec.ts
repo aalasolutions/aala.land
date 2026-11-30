@@ -177,6 +177,78 @@ describe('AuditInterceptor region attribution', () => {
     expect(companyRepository.findOne).toHaveBeenCalledTimes(1);
   });
 
+  it('never logs an AI provider key from the request body', async () => {
+    const row = await run(
+      {
+        method: 'POST',
+        path: '/v1/ai/provider/models',
+        headers: {},
+        query: {},
+        body: {
+          provider: 'openai',
+          model: 'gpt-test',
+          apiKey: 'sk-secret-key',
+        },
+        user: { userId: USER_ID, companyId: COMPANY_ID, role: 'company_admin' },
+      },
+      { data: { provider: 'openai' } },
+    );
+
+    expect(JSON.stringify(row)).not.toContain('sk-secret-key');
+    expect(row.newValue).toEqual(
+      expect.objectContaining({ provider: 'openai', model: 'gpt-test' }),
+    );
+  });
+
+  it('records a PUT that saves the AI provider, without the key', async () => {
+    const row = await run(
+      {
+        method: 'PUT',
+        path: '/v1/ai/provider',
+        headers: {},
+        query: {},
+        body: {
+          provider: 'anthropic',
+          model: 'claude-test',
+          apiKey: 'sk-secret-key',
+        },
+        user: { userId: USER_ID, companyId: COMPANY_ID, role: 'company_admin' },
+      },
+      { data: { provider: 'anthropic' } },
+    );
+
+    expect(row.action).toBe('UPDATE');
+    expect(JSON.stringify(row)).not.toContain('sk-secret-key');
+    expect(row.newValue).toEqual(
+      expect.objectContaining({ provider: 'anthropic', model: 'claude-test' }),
+    );
+  });
+
+  it.each([`/v1/users/${USER_ID}/regions`, '/v1/ai/providers'])(
+    'leaves other PUT routes unaudited (%s)',
+    async (path) => {
+      await lastValueFrom(
+        interceptor.intercept(
+          ctxFor({
+            method: 'PUT',
+            path,
+            headers: {},
+            query: {},
+            body: { regionCodes: ['makkah'] },
+            user: {
+              userId: USER_ID,
+              companyId: COMPANY_ID,
+              role: 'company_admin',
+            },
+          }),
+          handlerFor({ data: {} }),
+        ),
+      );
+      await flush();
+      expect(auditLogRepository.save).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     ['/v1/properties/units/:id/delete', 'DELETE', 'delete'],
     ['/v1/properties/assets/:id/delete', 'DELETE', 'delete'],

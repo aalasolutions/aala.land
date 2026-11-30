@@ -9,7 +9,10 @@ const VERSION = 'v1';
 
 const ALGORITHM = 'aes-256-gcm';
 
-const KEY_ENV = 'WHATSAPP_TOKEN_ENC_KEY';
+// Each secret family has its own key, so rotating one never orphans the other.
+export type EncryptionKeyEnv = 'WHATSAPP_TOKEN_ENC_KEY' | 'AI_KEY_ENC_KEY';
+
+const DEFAULT_KEY_ENV: EncryptionKeyEnv = 'WHATSAPP_TOKEN_ENC_KEY';
 
 const KEY_BYTES = 32;
 
@@ -20,17 +23,20 @@ const AUTH_TAG_BYTES = 16;
 
 const PART_COUNT = 4;
 
-// App-level AES-256-GCM for secrets-as-text; first consumer: access_token_ciphertext column.
+// App-level AES-256-GCM for secrets-as-text: WhatsApp access tokens and company AI keys.
 @Injectable()
 export class EncryptionService {
   private readonly logger = new Logger(EncryptionService.name);
 
   // Fails CLOSED. A missing or malformed key throws; storing plaintext is never a fallback.
-  encrypt(plaintext: string): string {
-    const key = this.readKey();
+  encrypt(
+    plaintext: string,
+    keyEnv: EncryptionKeyEnv = DEFAULT_KEY_ENV,
+  ): string {
+    const key = this.readKey(keyEnv);
     if (!key) {
       throw new Error(
-        `${KEY_ENV} is missing or does not decode to ${KEY_BYTES} bytes; refusing to store an unencrypted secret`,
+        `${keyEnv} is missing or does not decode to ${KEY_BYTES} bytes; refusing to store an unencrypted secret`,
       );
     }
 
@@ -50,13 +56,16 @@ export class EncryptionService {
   }
 
   // Fails SOFT: null on a dead key or tampered row so one bad connection can't halt the worker loop.
-  decrypt(payload: string | null | undefined): string | null {
+  decrypt(
+    payload: string | null | undefined,
+    keyEnv: EncryptionKeyEnv = DEFAULT_KEY_ENV,
+  ): string | null {
     if (!payload) return null;
 
-    const key = this.readKey();
+    const key = this.readKey(keyEnv);
     if (!key) {
       this.logger.error(
-        `${KEY_ENV} is missing or does not decode to ${KEY_BYTES} bytes; every stored secret is unreadable`,
+        `${keyEnv} is missing or does not decode to ${KEY_BYTES} bytes; every stored secret is unreadable`,
       );
       return null;
     }
@@ -95,8 +104,8 @@ export class EncryptionService {
   }
 
   // Single key, no key id in v1: rotating the key invalidates every stored secret.
-  private readKey(): Buffer | null {
-    const raw = envString(KEY_ENV);
+  private readKey(keyEnv: EncryptionKeyEnv): Buffer | null {
+    const raw = envString(keyEnv);
     if (!isValidEncryptionKey(raw)) return null;
     return Buffer.from(raw as string, 'base64');
   }

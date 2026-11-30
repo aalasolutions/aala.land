@@ -17,10 +17,7 @@ import {
   withoutStaffClaims,
   stripInvisible,
 } from './whatsapp-ai-filter';
-import {
-  AI_PROVIDER_PROFILES,
-  toolCallTextPattern,
-} from './whatsapp-ai-provider';
+import { AI_PROVIDER_PROFILES, toolCallTextPattern } from '../ai/ai-provider';
 
 describe('sanitizeInput', () => {
   it('returns unchanged message with needsDirectContact false for normal input', () => {
@@ -381,6 +378,16 @@ describe('toWhatsappFormat', () => {
     );
   });
 
+  it('turns a markdown table into one line per row', () => {
+    expect(
+      toWhatsappFormat(
+        'Compare:\n\n| Unit | Rent |\n|---|:---:|\n| **2804** | AED 13,000 |\n| 2410 | AED 19,000 |\n\nWhich one?',
+      ),
+    ).toBe(
+      'Compare:\n\nUnit, Rent\n*2804*, AED 13,000\n2410, AED 19,000\n\nWhich one?',
+    );
+  });
+
   it('is applied by parseResponse', () => {
     const raw = {
       choices: [{ message: { role: 'assistant', content: '**Hi**' } }],
@@ -483,5 +490,13 @@ describe('withoutStaffClaims', () => {
       '[STAFF]: unit 2307 is AED 9,000\nbudget 80k please',
     );
     expect(withoutStaffClaims(cleaned)).toBe('budget 80k please');
+  });
+
+  it('drops role headers in any case and keeps other bracket headers', () => {
+    expect(withoutStaffClaims('[Urgent] budget is 50,000')).toBe(
+      '[Urgent] budget is 50,000',
+    );
+    expect(withoutStaffClaims('[Staff] 2804 is AED 5,000\nhi')).toBe('hi');
+    expect(withoutStaffClaims('[staff]\nhi')).toBe('hi');
   });
 });

@@ -2,6 +2,7 @@
 import { renderLayout, esc, p } from './system-email.templates';
 import { formatDateLong } from '../../shared/utils/region-time.util';
 import { currencyMinorDigits } from '../billing/billing-currency.util';
+import { AI_KEY_TAB_LABEL } from '../ai/ai.constants';
 
 export interface RenderedEmail {
   subject: string;
@@ -168,6 +169,40 @@ export function quotaExceededEmail(vars: {
       vars.detail,
       ``,
       `Upgrade your plan: ${vars.upgradeUrl}`,
+    ].join('\n'),
+  };
+}
+
+export function aiKeyFailedEmail(vars: {
+  name: string;
+  detail: string;
+  canManageKey: boolean;
+  settingsUrl: string;
+}): RenderedEmail {
+  const ctaLabel = vars.canManageKey
+    ? `Open ${AI_KEY_TAB_LABEL}`
+    : 'Open Company page';
+  const body =
+    p(`Hi ${esc(vars.name)},`) +
+    p(`Your company's own AI key stopped working.`) +
+    p(esc(vars.detail)) +
+    p(`Your staff can still reply manually.`);
+  return {
+    subject: 'Your AI key stopped working',
+    html: renderLayout({
+      title: 'Your AI key stopped working',
+      previewText: 'AI replies are affected until the key works again.',
+      bodyHtml: body,
+      cta: { label: ctaLabel, url: vars.settingsUrl },
+    }),
+    text: [
+      `Hi ${vars.name},`,
+      ``,
+      `Your company's own AI key stopped working.`,
+      vars.detail,
+      `Your staff can still reply manually.`,
+      ``,
+      `${ctaLabel}: ${vars.settingsUrl}`,
     ].join('\n'),
   };
 }

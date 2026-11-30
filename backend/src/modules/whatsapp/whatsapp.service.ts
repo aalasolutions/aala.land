@@ -11,10 +11,6 @@ import { Repository } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { MessageStoreService, REPLY_WINDOW_S } from './message-store.service';
 import { WhatsappAiService } from './whatsapp-ai.service';
-import {
-  isAiProviderConfigured,
-  resolveAiProvider,
-} from './whatsapp-ai-provider';
 import { WhatsappGateway } from './whatsapp.gateway';
 import {
   WhatsappCloudApiService,
@@ -316,9 +312,13 @@ export class WhatsappService {
         ? enabled
         : !(await this.ai.isEnabledFor(companyId));
     await this.ai.persistEnabled(companyId, next);
+    const { keyConfigured, byok, keyStatus } =
+      await this.ai.getConfig(companyId);
     this.gateway.emitAi(userId, {
       enabled: next,
-      keyConfigured: isAiProviderConfigured(await resolveAiProvider(companyId)),
+      keyConfigured,
+      byok,
+      keyStatus,
     });
     return { enabled: next };
   }

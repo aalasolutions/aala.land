@@ -1,0 +1,88 @@
+<Woven::Card
+  @title={{if this.storedProvider "Change key or model" "Add your AI key"}}
+  @subtitle="The AI runs on your own OpenAI, Anthropic or Google Gemini account, with no monthly AI limit."
+  data-test-ai-key-form-card
+>
+  <form
+    aria-label="Your AI key"
+    {{on "submit" this.save}}
+    data-test-ai-key-form
+  >
+    <div class="flex col gap-4">
+      <Woven::Field @label="Provider">
+        <Woven::Select
+          id="ai-key-provider"
+          @placeholder="Choose a provider"
+          @options={{this.providerOptions}}
+          @value={{this.provider}}
+          @disabled={{this.isTesting}}
+          @onChange={{this.setProvider}}
+          data-test-ai-key-provider-select
+        />
+      </Woven::Field>
+
+      <Woven::Field @label="API key" @hint={{this.keyHint}}>
+        <Woven::Input
+          id="ai-key-api-key"
+          @type="password"
+          @autocomplete="new-password"
+          @value={{this.apiKey}}
+          @disabled={{this.isTesting}}
+          @onInput={{this.setApiKey}}
+          data-test-ai-key-input
+        />
+      </Woven::Field>
+
+      <div>
+        <Woven::Button
+          @variant="subtle"
+          @loading={{this.isTesting}}
+          @disabled={{not this.canTest}}
+          data-test-ai-key-test
+          {{on "click" this.testKey}}
+        >
+          {{if this.isTesting "Testing..." "Test key"}}
+        </Woven::Button>
+      </div>
+
+      <Woven::Field @label="Model" @hint={{this.modelHint}}>
+        <Woven::Select
+          id="ai-key-model"
+          @placeholder={{if
+            this.hasModels
+            "Choose a model"
+            "Test the key to load models"
+          }}
+          @options={{this.modelOptions}}
+          @value={{this.model}}
+          @disabled={{not this.hasModels}}
+          @onChange={{this.setModel}}
+          data-test-ai-key-model-select
+        />
+      </Woven::Field>
+    </div>
+
+    {{#if this.successMsg}}
+      <p class="text-success text-sm mt-4" data-test-ai-key-success>
+        {{this.successMsg}}
+      </p>
+    {{/if}}
+    {{#if this.errorMsg}}
+      <p class="text-danger text-sm mt-4" data-test-ai-key-error>
+        {{this.errorMsg}}
+      </p>
+    {{/if}}
+
+    <Woven::FormActions>
+      <Woven::Button
+        @variant="brand"
+        @type="submit"
+        @loading={{this.isSaving}}
+        @disabled={{not this.canSave}}
+        data-test-ai-key-save
+      >
+        {{if this.isSaving "Checking the model..." "Save"}}
+      </Woven::Button>
+    </Woven::FormActions>
+  </form>
+</Woven::Card>

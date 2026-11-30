@@ -2255,6 +2255,66 @@ module('Unit | Controller | whatsapp', function (hooks) {
     assert.strictEqual(controller.aiToggleTooltip, 'Toggle AI auto-reply');
   });
 
+  test('a broken own key is named in the tooltip and the header, never unlimited', function (assert) {
+    const controller = makeController(this);
+    controller.auth = { currentUser: { role: 'company_admin' } };
+    controller.byok = true;
+    controller.creditsLimit = 50;
+
+    controller.aiKeyConfigured = false;
+    assert.strictEqual(
+      controller.aiToggleTooltip,
+      'Your AI key stopped working',
+    );
+    assert.strictEqual(
+      controller.creditUsageLabel,
+      'Your AI key stopped working',
+    );
+
+    controller.aiKeyConfigured = true;
+    assert.strictEqual(controller.aiToggleTooltip, 'Toggle AI auto-reply');
+    assert.strictEqual(
+      controller.creditUsageLabel,
+      'Unlimited with your own key',
+    );
+  });
+
+  test('a configured own key that is out of quota shows the broken-key tooltip', function (assert) {
+    const controller = makeController(this);
+    controller.auth = { currentUser: { role: 'company_admin' } };
+    controller.byok = true;
+    controller.aiKeyConfigured = true;
+
+    controller.aiKeyStatus = 'quota_exhausted';
+    assert.strictEqual(
+      controller.aiToggleTooltip,
+      'Your AI key stopped working',
+    );
+
+    controller.aiKeyStatus = 'valid';
+    assert.strictEqual(controller.aiToggleTooltip, 'Toggle AI auto-reply');
+  });
+
+  test('a quota-exhausted own key shows a role-aware paused header line', function (assert) {
+    const controller = makeController(this);
+    controller.byok = true;
+    controller.creditsLimit = 50;
+    controller.aiKeyConfigured = true;
+    controller.applyAi({ keyStatus: 'quota_exhausted' });
+
+    controller.auth = { currentUser: { role: 'company_admin' } };
+    assert.strictEqual(
+      controller.creditUsageLabel,
+      'Your AI key account has run out of quota. AI replies resume once it has quota again.',
+    );
+
+    controller.auth = { currentUser: { role: 'agent' } };
+    assert.strictEqual(
+      controller.creditUsageLabel,
+      'AI replies are paused, the AI key account has no quota. Contact your company admin.',
+    );
+  });
+
   test('toggleAi on success adopts the returned enabled state', async function (assert) {
     const controller = makeController(this);
     controller.aiKeyConfigured = true;

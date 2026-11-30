@@ -459,7 +459,7 @@ export const AT_LEAST_WORDS =
 const MIN_WORDS =
   /\b(above|over|more than|from|starting|zyada|ziada)\b|سے زیادہ|أكثر|اكثر|فوق/u;
 
-// Tokens the way parseAmount reads them: Western digits, no thousands separators, numbers apart from words.
+// Tokens the way parseAmount reads them: Western digits, no thousands separators, numbers apart from words and WhatsApp emphasis marks.
 function amountTokens(text: string): string[] {
   return normalizeDigits(text.normalize('NFKC'))
     .toLowerCase()
@@ -468,7 +468,7 @@ function amountTokens(text: string): string[] {
     .replace(/([$€£₹])/g, ' $1 ')
     .replace(/([^\d\s.])\.?(?=\d)/gu, '$1 ')
     .replace(/(\d)(?=[^\d\s.])/gu, '$1 ')
-    .split(/[\s/،؛;:()]+/u)
+    .split(/[\s/،؛;:()*_~]+/u)
     .map((t) => t.replace(/^[.!?؟]+|[.!?؟]+$/g, ''))
     .filter(Boolean);
 }

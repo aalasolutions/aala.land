@@ -53,6 +53,10 @@ export class WhatsappAiConversation {
   @Column({ name: 'period_start', type: 'timestamptz' })
   periodStart: Date;
 
+  // False for a window opened on the company's own AI key: recorded for reporting, never counted as a credit.
+  @Column({ type: 'boolean', default: true })
+  charged: boolean;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }
