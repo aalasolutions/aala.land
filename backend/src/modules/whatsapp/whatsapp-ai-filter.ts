@@ -105,7 +105,7 @@ const ROLE_HEADER = new RegExp(
   'i',
 );
 
-// Customer text without labeled staff claims or any line under a role header in any case ("[Staff]"), so no figure or unit is taken from them.
+// Customer text without labeled staff claims or any line that carries a role header in any case ("[Staff]"), so no figure or unit is taken from them.
 export function withoutStaffClaims(text: string): string {
   return text
     .split('\n')
