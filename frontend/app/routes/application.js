@@ -10,6 +10,11 @@ export default class ApplicationRoute extends Route {
       return;
     }
 
+    // A dead session is cleared here, so the authenticated route sends the visitor to login.
+    if (!(await this.auth.restoreSession())) {
+      return;
+    }
+
     this.auth.loadUiSettings();
 
     // Refreshes account on boot so role/tier changes apply without re-login; fails open on error.

@@ -48,6 +48,7 @@ import {
 } from './reassignment/ownership-transfer-recorder';
 import { RecordHistoryService } from '../record-history/record-history.service';
 import { RecordHistoryAction } from '../record-history/entities/record-history.entity';
+import { RefreshToken } from '../auth/entities/refresh-token.entity';
 
 /** Safety bound on the reassignment/trim picker list. Realistic teams are far smaller. */
 const ACTIVE_MEMBERS_LIMIT = 500;
@@ -71,6 +72,8 @@ export class UsersService {
     private readonly userRepository: Repository<User>,
     @InjectRepository(Company)
     private readonly companyRepository: Repository<Company>,
+    @InjectRepository(RefreshToken)
+    private readonly refreshTokenRepository: Repository<RefreshToken>,
     private readonly dataSource: DataSource,
     private readonly systemEmail: SystemEmailService,
     private readonly billingService: BillingService,
@@ -377,13 +380,16 @@ export class UsersService {
       }
     }
 
+    const passwordChanged = !!updates.password;
     if (updates.password) {
       updates.password = await bcrypt.hash(updates.password, 12);
     }
 
     Object.assign(user, updates);
 
-    return withoutCredentials(await this.userRepository.save(user));
+    const saved = await this.userRepository.save(user);
+    if (passwordChanged) await this.revokeRefreshTokens(user.id);
+    return withoutCredentials(saved);
   }
 
   // Runs inside one locked transaction with FOR-UPDATE reloads so no stale pre-check slips through
@@ -923,6 +929,12 @@ export class UsersService {
 
   async updatePassword(userId: string, hashedPassword: string): Promise<void> {
     await this.userRepository.update(userId, { password: hashedPassword });
+    await this.revokeRefreshTokens(userId);
+  }
+
+  // A new password ends every session of the user, a leaked refresh token included.
+  private async revokeRefreshTokens(userId: string): Promise<void> {
+    await this.refreshTokenRepository.delete({ userId });
   }
 
   async findAgents(companyId: string | undefined): Promise<User[]> {

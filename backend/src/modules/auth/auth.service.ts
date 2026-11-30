@@ -3,8 +3,10 @@ import {
   BadRequestException,
   Logger,
   ConflictException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { InjectRepository } from '@nestjs/typeorm';
 import { UsersService } from '../users/users.service';
 import {
   CompaniesService,
@@ -24,9 +26,15 @@ import {
 } from '@modules/lock/lock-state.service';
 import { SystemEmailService } from '@modules/email/system-email.service';
 import { errorMessage } from '@shared/utils/error.util';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager, LessThan, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
+import {
+  REFRESH_TOKEN_EXPIRES_IN,
+  TOKEN_TYPE,
+  isTokenType,
+} from './token-type';
+import { RefreshToken } from './entities/refresh-token.entity';
 
 interface LoginUser {
   id: string;
@@ -35,13 +43,6 @@ interface LoginUser {
   role: string;
   companyId: string | null;
   regionCodes: string[];
-}
-
-interface RefreshUser {
-  email: string;
-  userId: string;
-  companyId: string | null;
-  role: string;
 }
 
 interface ImpersonateUser {
@@ -55,7 +56,7 @@ interface ImpersonateUser {
 
 interface LoginResponse {
   accessToken: string;
-  refreshToken: string;
+  refreshToken?: string;
   user: {
     id: string;
     name: string;
@@ -107,8 +108,14 @@ interface JwtPayload {
   impersonatedBy?: string;
 }
 
-interface RefreshResponse {
+interface RefreshClaims {
+  sub: string;
+  jti?: string;
+}
+
+interface TokenPair {
   accessToken: string;
+  refreshToken: string;
 }
 
 @Injectable()
@@ -122,6 +129,8 @@ export class AuthService {
     private readonly lockStateService: LockStateService,
     private readonly dataSource: DataSource,
     private readonly systemEmail: SystemEmailService,
+    @InjectRepository(RefreshToken)
+    private readonly refreshTokens: Repository<RefreshToken>,
   ) {}
 
   async validateUser(
@@ -198,8 +207,7 @@ export class AuthService {
     });
 
     return {
-      accessToken: this.jwtService.sign(payload),
-      refreshToken: this.jwtService.sign(payload, { expiresIn: '7d' }),
+      ...(await this.issueTokens(payload)),
       user: {
         id: user.id,
         name: user.name,
@@ -236,16 +244,90 @@ export class AuthService {
     };
   }
 
-  async refresh(user: RefreshUser): Promise<RefreshResponse> {
-    const payload: JwtPayload = {
-      email: user.email,
-      sub: user.userId,
-      companyId: user.companyId,
-      role: user.role,
-    };
-    return {
-      accessToken: this.jwtService.sign(payload),
-    };
+  // Rotation in one transaction: a failed insert rolls back the revocation, so the client can retry.
+  async refresh(refreshToken: string): Promise<TokenPair> {
+    return this.dataSource.transaction(async (manager) => {
+      const claims = await this.revokeRefreshToken(refreshToken, manager);
+      if (!claims) {
+        throw new UnauthorizedException('Invalid refresh token');
+      }
+
+      const user = await this.usersService.findByIdWithCompany(claims.sub);
+      if (
+        !user?.isActive ||
+        (user.role !== Role.SUPER_ADMIN && !user.company?.isActive)
+      ) {
+        throw new UnauthorizedException('User or company is inactive');
+      }
+
+      return this.issueTokens(
+        {
+          email: user.email,
+          sub: user.id,
+          companyId: user.companyId,
+          role: user.role,
+        },
+        manager,
+      );
+    });
+  }
+
+  // Idempotent: an invalid or already revoked token leaves nothing to revoke.
+  async logout(refreshToken: string): Promise<{ message: string }> {
+    await this.revokeRefreshToken(refreshToken);
+    return { message: 'Logged out successfully' };
+  }
+
+  // Deleting the row is the revocation; claims only when a live row was deleted.
+  private async revokeRefreshToken(
+    token: string,
+    manager?: EntityManager,
+  ): Promise<RefreshClaims | null> {
+    const claims = await this.jwtService
+      .verifyAsync<RefreshClaims>(token)
+      .catch(() => null);
+    if (!claims?.jti || !isTokenType(claims, TOKEN_TYPE.REFRESH)) return null;
+    const { affected } = await this.refreshTokenRepo(manager).delete({
+      userId: claims.sub,
+      tokenHash: this.hashTokenId(claims.jti),
+    });
+    return affected ? claims : null;
+  }
+
+  private refreshTokenRepo(manager?: EntityManager): Repository<RefreshToken> {
+    return manager ? manager.getRepository(RefreshToken) : this.refreshTokens;
+  }
+
+  private hashTokenId(jti: string): string {
+    return crypto.createHash('sha256').update(jti).digest('hex');
+  }
+
+  private signAccessToken(payload: JwtPayload): string {
+    return this.jwtService.sign({ ...payload, typ: TOKEN_TYPE.ACCESS });
+  }
+
+  // Stores only a hash of the refresh token's jti; the user's expired rows are pruned on the way.
+  private async issueTokens(
+    payload: JwtPayload,
+    manager?: EntityManager,
+  ): Promise<TokenPair> {
+    const repo = this.refreshTokenRepo(manager);
+    const jti = crypto.randomUUID();
+    // Only the subject: refresh re-reads the user row for everything else.
+    const refreshToken = this.jwtService.sign(
+      { sub: payload.sub, typ: TOKEN_TYPE.REFRESH, jti },
+      { expiresIn: REFRESH_TOKEN_EXPIRES_IN },
+    );
+    const { exp } = this.jwtService.decode<{ exp: number }>(refreshToken);
+
+    await repo.delete({ userId: payload.sub, expiresAt: LessThan(new Date()) });
+    await repo.insert({
+      userId: payload.sub,
+      tokenHash: this.hashTokenId(jti),
+      expiresAt: new Date(exp * 1000),
+    });
+
+    return { accessToken: this.signAccessToken(payload), refreshToken };
   }
 
   async impersonateLogin(
@@ -265,9 +347,9 @@ export class AuthService {
       regionCodes: user.regionCodes,
     });
 
+    // No refresh token: impersonation ends when its access token expires.
     return {
-      accessToken: this.jwtService.sign(payload),
-      refreshToken: this.jwtService.sign(payload, { expiresIn: '7d' }),
+      accessToken: this.signAccessToken(payload),
       user: {
         id: user.sub,
         name: user.name,
@@ -277,10 +359,6 @@ export class AuthService {
       },
       ...context,
     };
-  }
-
-  generateToken(payload: JwtPayload, options?: any): string {
-    return this.jwtService.sign(payload, options);
   }
 
   async forgotPassword(email: string): Promise<{ message: string }> {
@@ -376,8 +454,7 @@ export class AuthService {
       };
 
       return {
-        accessToken: this.jwtService.sign(payload),
-        refreshToken: this.jwtService.sign(payload, { expiresIn: '7d' }),
+        ...(await this.issueTokens(payload, manager)),
         user: {
           id: savedUser.id,
           name: savedUser.name,

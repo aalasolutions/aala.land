@@ -26,6 +26,7 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { ImpersonateDto } from './dto/impersonate.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
 import { GoogleSignupDto } from './dto/google-signup.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { AuthenticatedRequest } from '@shared/interfaces/authenticated-request.interface';
 
 @ApiTags('Authentication')
@@ -93,22 +94,21 @@ export class AuthController {
     return this.googleService.linkGoogleAccount(req.user.userId, dto.idToken);
   }
 
-  @UseGuards(JwtAuthGuard)
+  // No JwtAuthGuard: the access token may already be expired; the refresh token is verified instead.
   @Post('refresh')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Refresh access token' })
-  async refresh(@Request() req: AuthenticatedRequest) {
-    return this.authService.refresh(req.user);
+  @ApiOperation({ summary: 'Exchange a refresh token for a new token pair' })
+  async refresh(@Body() dto: RefreshTokenDto) {
+    return this.authService.refresh(dto.refreshToken);
   }
 
-  @UseGuards(JwtAuthGuard)
+  // No JwtAuthGuard: revocation must work after the access token expired; the refresh token is verified instead.
   @Post('logout')
   @HttpCode(HttpStatus.OK)
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Logout (client should discard token)' })
-  async logout() {
-    return { message: 'Logged out successfully' };
+  @ApiOperation({ summary: 'Logout and revoke the given refresh token' })
+  async logout(@Body() dto: RefreshTokenDto) {
+    return this.authService.logout(dto.refreshToken);
   }
 
   @UseGuards(JwtAuthGuard)

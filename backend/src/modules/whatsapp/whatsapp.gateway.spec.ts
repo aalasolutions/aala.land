@@ -36,7 +36,7 @@ describe('WhatsappGateway', () => {
     jwtService = {
       verifyAsync: jest
         .fn()
-        .mockResolvedValue({ sub: 'user-1', exp: 1900000000 }),
+        .mockResolvedValue({ sub: 'user-1', exp: 1900000000, typ: 'access' }),
     };
     usersRepo = {
       findOne: jest
@@ -113,6 +113,18 @@ describe('WhatsappGateway', () => {
     [
       'bad JWT',
       () => jwtService.verifyAsync.mockRejectedValue(new Error('jwt expired')),
+    ],
+    [
+      'refresh token',
+      () =>
+        jwtService.verifyAsync.mockResolvedValue({
+          sub: 'user-1',
+          typ: 'refresh',
+        }),
+    ],
+    [
+      'token without a type marker',
+      () => jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' }),
     ],
     [
       'inactive user',

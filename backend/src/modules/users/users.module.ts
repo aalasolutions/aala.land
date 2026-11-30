@@ -11,10 +11,11 @@ import { StrandedWhatsappRowsCron } from './reassignment/stranded-whatsapp-rows.
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RecordHistoryModule } from '../record-history/record-history.module';
+import { RefreshToken } from '../auth/entities/refresh-token.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, Company]),
+    TypeOrmModule.forFeature([User, Company, RefreshToken]),
     EmailModule,
     BillingModule,
     WhatsappModule,

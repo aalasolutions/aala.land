@@ -34,9 +34,14 @@ import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { OWNERSHIP_TRANSFER_RECORDER } from './reassignment/ownership-transfer-recorder';
 import { RecordHistoryService } from '../record-history/record-history.service';
 import { RecordHistoryAction } from '../record-history/entities/record-history.entity';
+import { RefreshToken } from '../auth/entities/refresh-token.entity';
 
 jest.mock('bcryptjs');
-jest.mock('crypto');
+// Partial mock: imported modules still need the real randomUUID at load time.
+jest.mock('crypto', () => ({
+  ...jest.requireActual('crypto'),
+  randomBytes: jest.fn(),
+}));
 
 // The transactional EntityManager. Reads (findOne/count/find/getRepository)
 // delegate to the same repo mocks the tests already drive, so existing
@@ -89,6 +94,7 @@ const withoutCredentials = (user: object) => ({
 
 describe('UsersService', () => {
   let service: UsersService;
+  let refreshTokenRepoMock: { delete: jest.Mock };
   let repo: jest.Mocked<Repository<User>>;
   let companyRepo: jest.Mocked<Pick<Repository<Company>, 'findOne' | 'update'>>;
   let systemEmail: jest.Mocked<
@@ -246,6 +252,8 @@ describe('UsersService', () => {
       resolveActorName: jest.fn().mockResolvedValue('Requester Name'),
     };
 
+    refreshTokenRepoMock = { delete: jest.fn().mockResolvedValue({}) };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         UsersService,
@@ -256,6 +264,10 @@ describe('UsersService', () => {
         {
           provide: getRepositoryToken(Company),
           useValue: companyRepoMock,
+        },
+        {
+          provide: getRepositoryToken(RefreshToken),
+          useValue: refreshTokenRepoMock,
         },
         {
           provide: DataSource,
@@ -649,6 +661,24 @@ describe('UsersService', () => {
       );
 
       expect(bcrypt.hash).toHaveBeenCalledWith('new-password', 12);
+      expect(refreshTokenRepoMock.delete).toHaveBeenCalledWith({
+        userId: 'user-uuid-1',
+      });
+    });
+
+    it('keeps refresh tokens when the password is unchanged', async () => {
+      repo.findOne.mockResolvedValue(mockUser);
+      repo.save.mockResolvedValue(mockUser);
+
+      await service.update(
+        'user-uuid-1',
+        companyId,
+        { name: 'Updated Name' } as any,
+        Role.COMPANY_ADMIN,
+        'ca-uuid',
+      );
+
+      expect(refreshTokenRepoMock.delete).not.toHaveBeenCalled();
     });
 
     it('throws ForbiddenException when trying to assign a role <= requester role', async () => {
@@ -2201,6 +2231,19 @@ describe('UsersService', () => {
             Role.COMPANY_ADMIN,
           ),
         ).rejects.toThrow(BadRequestException);
+      });
+    });
+  });
+
+  describe('updatePassword', () => {
+    it('stores the new hash and revokes every refresh token of the user', async () => {
+      await service.updatePassword('user-uuid-1', 'new-hash');
+
+      expect(repo.update).toHaveBeenCalledWith('user-uuid-1', {
+        password: 'new-hash',
+      });
+      expect(refreshTokenRepoMock.delete).toHaveBeenCalledWith({
+        userId: 'user-uuid-1',
       });
     });
   });

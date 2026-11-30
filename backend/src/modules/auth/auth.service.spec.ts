@@ -1,23 +1,30 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
-import { BadRequestException } from '@nestjs/common';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthService } from './auth.service';
 import { UsersService } from '../users/users.service';
 import { CompaniesService } from '../companies/companies.service';
 import { LockStateService, UNLOCKED } from '../lock/lock-state.service';
 import { SystemEmailService } from '../email/system-email.service';
+import { RefreshToken } from './entities/refresh-token.entity';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 
 jest.mock('bcryptjs');
-jest.mock('crypto');
+// Partial mock: imported modules still need the real randomUUID at load time.
+jest.mock('crypto', () => ({
+  ...jest.requireActual('crypto'),
+  randomBytes: jest.fn(),
+}));
 
 describe('AuthService', () => {
   let service: AuthService;
   let usersService: jest.Mocked<UsersService>;
   let jwtService: jest.Mocked<JwtService>;
   let companiesService: jest.Mocked<CompaniesService>;
+  let refreshTokens: { delete: jest.Mock; insert: jest.Mock };
 
   const mockUser = {
     id: 'user-uuid-1',
@@ -55,12 +62,22 @@ describe('AuthService', () => {
             updateResetToken: jest.fn(),
             updatePassword: jest.fn(),
             findOne: jest.fn(),
+            findByIdWithCompany: jest.fn(),
           },
         },
         {
           provide: JwtService,
           useValue: {
             sign: jest.fn().mockReturnValue('mock-jwt-token'),
+            verifyAsync: jest.fn(),
+            decode: jest.fn().mockReturnValue({ exp: 2000000000 }),
+          },
+        },
+        {
+          provide: getRepositoryToken(RefreshToken),
+          useValue: {
+            delete: jest.fn().mockResolvedValue({ affected: 1 }),
+            insert: jest.fn(),
           },
         },
         {
@@ -96,25 +113,11 @@ describe('AuthService', () => {
     usersService = module.get(UsersService);
     jwtService = module.get(JwtService);
     companiesService = module.get(CompaniesService);
+    refreshTokens = module.get(getRepositoryToken(RefreshToken));
   });
 
   it('should be defined', () => {
     expect(service).toBeDefined();
-  });
-
-  describe('generateToken', () => {
-    it('signs and returns a token', () => {
-      const payload = {
-        sub: 'user-123',
-        email: 'user@test.com',
-        companyId: 'company-uuid-1',
-        role: 'user',
-      };
-
-      service.generateToken(payload);
-
-      expect(jwtService.sign).toHaveBeenCalledWith(payload, undefined);
-    });
   });
 
   describe('validateUser', () => {
@@ -180,7 +183,12 @@ describe('AuthService', () => {
         sub: mockUser.id,
         companyId: mockUser.companyId,
         role: mockUser.role,
+        typ: 'access',
       });
+      expect(jwtService.sign).toHaveBeenCalledWith(
+        { sub: mockUser.id, typ: 'refresh', jti: expect.any(String) },
+        { expiresIn: '7d' },
+      );
       expect(companiesService.findOne).toHaveBeenCalledWith(mockUser.companyId);
       expect(result.accessToken).toBe('mock-jwt-token');
       expect(result.user.id).toBe(mockUser.id);
@@ -192,6 +200,25 @@ describe('AuthService', () => {
       expect(result.regions).toHaveLength(1);
       expect(result.regions[0].code).toBe('dubai');
       expect(result.regions[0].currency).toBe('AED');
+    });
+
+    it('stores only a hash of the refresh token id and prunes expired rows', async () => {
+      await service.login(mockUser);
+
+      const { jti } = jwtService.sign.mock.calls.find(
+        ([claims]) => (claims as { typ?: string }).typ === 'refresh',
+      )![0] as { jti: string };
+      const row = refreshTokens.insert.mock.calls[0][0];
+      expect(row.userId).toBe(mockUser.id);
+      expect(row.tokenHash).toBe(
+        crypto.createHash('sha256').update(jti).digest('hex'),
+      );
+      expect(row.tokenHash).not.toBe(jti);
+      expect(row.expiresAt).toEqual(new Date(2000000000 * 1000));
+      expect(refreshTokens.delete).toHaveBeenCalledWith({
+        userId: mockUser.id,
+        expiresAt: expect.anything(),
+      });
     });
 
     it('gives a non-admin only the assigned regions the company still runs', async () => {
@@ -226,6 +253,7 @@ describe('AuthService', () => {
     };
     let companyRepo: { create: jest.Mock; save: jest.Mock };
     let userRepo: { create: jest.Mock; save: jest.Mock };
+    let txRefreshTokens: { delete: jest.Mock; insert: jest.Mock };
     let systemEmail: jest.Mocked<SystemEmailService>;
 
     beforeEach(() => {
@@ -237,10 +265,12 @@ describe('AuthService', () => {
         create: jest.fn((v) => v),
         save: jest.fn((v) => Promise.resolve({ ...v, id: 'user-new' })),
       };
+      txRefreshTokens = { delete: jest.fn(), insert: jest.fn() };
       const manager = {
-        getRepository: jest.fn((name: string) =>
-          name === 'Company' ? companyRepo : userRepo,
-        ),
+        getRepository: jest.fn((target: unknown) => {
+          if (target === RefreshToken) return txRefreshTokens;
+          return target === 'Company' ? companyRepo : userRepo;
+        }),
       };
       const dataSource = (service as unknown as { dataSource: DataSource })
         .dataSource as unknown as { transaction: jest.Mock };
@@ -263,6 +293,15 @@ describe('AuthService', () => {
       expect(result.defaultRegionCode).toBe('');
       expect(result.companyName).toBe('');
       expect(result.user.role).toBe('company_admin');
+    });
+
+    it('stores the refresh token row inside the signup transaction', async () => {
+      await service.register(dto);
+
+      expect(txRefreshTokens.insert).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'user-new' }),
+      );
+      expect(refreshTokens.insert).not.toHaveBeenCalled();
     });
 
     it('sends the welcome email with the user name only', async () => {
@@ -292,23 +331,164 @@ describe('AuthService', () => {
   });
 
   describe('refresh', () => {
-    it('returns new accessToken using user from JWT payload', async () => {
-      const jwtPayload = {
+    const activeUser = {
+      id: 'user-uuid-1',
+      email: 'admin@test.com',
+      companyId: 'company-uuid-1',
+      role: 'admin',
+      isActive: true,
+      company: { isActive: true },
+    };
+    const refreshClaims = {
+      sub: 'user-uuid-1',
+      email: 'admin@test.com',
+      companyId: 'company-uuid-1',
+      role: 'admin',
+      typ: 'refresh',
+      jti: 'old-jti',
+    };
+    const oldHash = crypto.createHash('sha256').update('old-jti').digest('hex');
+
+    let transaction: jest.Mock;
+
+    beforeEach(() => {
+      jwtService.sign.mockImplementation((payload: any) =>
+        payload.typ === 'refresh' ? 'new-refresh' : 'new-access',
+      );
+      transaction = (
+        (service as unknown as { dataSource: DataSource })
+          .dataSource as unknown as { transaction: jest.Mock }
+      ).transaction;
+      transaction.mockImplementation((cb) =>
+        cb({ getRepository: () => refreshTokens }),
+      );
+    });
+
+    it('rotates: revokes the used token and returns a new access token and a new 7-day refresh token', async () => {
+      jwtService.verifyAsync.mockResolvedValue(refreshClaims);
+      usersService.findByIdWithCompany.mockResolvedValue(activeUser as any);
+
+      const result = await service.refresh('old-refresh');
+
+      expect(jwtService.verifyAsync).toHaveBeenCalledWith('old-refresh');
+      expect(refreshTokens.delete).toHaveBeenCalledWith({
         userId: 'user-uuid-1',
+        tokenHash: oldHash,
+      });
+      expect(result).toEqual({
+        accessToken: 'new-access',
+        refreshToken: 'new-refresh',
+      });
+      expect(jwtService.sign).toHaveBeenCalledWith({
         email: 'admin@test.com',
+        sub: 'user-uuid-1',
         companyId: 'company-uuid-1',
         role: 'admin',
-      };
-
-      const result = await service.refresh(jwtPayload);
-
-      expect(jwtService.sign).toHaveBeenCalledWith({
-        email: jwtPayload.email,
-        sub: jwtPayload.userId,
-        companyId: jwtPayload.companyId,
-        role: jwtPayload.role,
+        typ: 'access',
       });
-      expect(result.accessToken).toBe('mock-jwt-token');
+      expect(jwtService.sign).toHaveBeenCalledWith(
+        { sub: 'user-uuid-1', typ: 'refresh', jti: expect.any(String) },
+        { expiresIn: '7d' },
+      );
+      const newRow = refreshTokens.insert.mock.calls[0][0];
+      expect(newRow.tokenHash).not.toBe(oldHash);
+    });
+
+    it('revokes and issues inside one transaction, so a failed insert keeps the old token', async () => {
+      jwtService.verifyAsync.mockResolvedValue(refreshClaims);
+      usersService.findByIdWithCompany.mockResolvedValue(activeUser as any);
+      refreshTokens.insert.mockRejectedValue(new Error('connection lost'));
+
+      await expect(service.refresh('old-refresh')).rejects.toThrow(
+        'connection lost',
+      );
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(refreshTokens.delete).toHaveBeenCalledWith({
+        userId: 'user-uuid-1',
+        tokenHash: oldHash,
+      });
+    });
+
+    it('rejects a revoked, already used or unknown refresh token', async () => {
+      jwtService.verifyAsync.mockResolvedValue(refreshClaims);
+      refreshTokens.delete.mockResolvedValue({ affected: 0 });
+
+      await expect(service.refresh('old-refresh')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(usersService.findByIdWithCompany).not.toHaveBeenCalled();
+      expect(jwtService.sign).not.toHaveBeenCalled();
+      expect(refreshTokens.insert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an access token', { sub: 'user-uuid-1', typ: 'access', jti: 'j' }],
+      ['a token without a type marker', { sub: 'user-uuid-1', jti: 'j' }],
+      ['a refresh token without an id', { sub: 'user-uuid-1', typ: 'refresh' }],
+    ])('rejects %s', async (_label, claims) => {
+      jwtService.verifyAsync.mockResolvedValue(claims);
+
+      await expect(service.refresh('token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(refreshTokens.delete).not.toHaveBeenCalled();
+      expect(usersService.findByIdWithCompany).not.toHaveBeenCalled();
+      expect(jwtService.sign).not.toHaveBeenCalled();
+    });
+
+    it('rejects an expired or invalid refresh token', async () => {
+      jwtService.verifyAsync.mockRejectedValue(new Error('jwt expired'));
+
+      await expect(service.refresh('token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(refreshTokens.delete).not.toHaveBeenCalled();
+      expect(jwtService.sign).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a missing user', null],
+      ['an inactive user', { ...activeUser, isActive: false }],
+      ['an inactive company', { ...activeUser, company: { isActive: false } }],
+    ])('rejects %s', async (_label, user) => {
+      jwtService.verifyAsync.mockResolvedValue(refreshClaims);
+      usersService.findByIdWithCompany.mockResolvedValue(user as any);
+
+      await expect(service.refresh('token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(jwtService.sign).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('logout', () => {
+    it('revokes the given refresh token', async () => {
+      jwtService.verifyAsync.mockResolvedValue({
+        sub: 'user-uuid-1',
+        typ: 'refresh',
+        jti: 'old-jti',
+      });
+
+      const result = await service.logout('old-refresh');
+
+      expect(refreshTokens.delete).toHaveBeenCalledWith({
+        userId: 'user-uuid-1',
+        tokenHash: crypto.createHash('sha256').update('old-jti').digest('hex'),
+      });
+      expect(result.message).toBe('Logged out successfully');
+    });
+
+    it.each([
+      ['an invalid token', null],
+      ['an access token', { sub: 'user-uuid-1', typ: 'access', jti: 'j' }],
+    ])('succeeds without revoking for %s', async (_label, claims) => {
+      if (claims) jwtService.verifyAsync.mockResolvedValue(claims);
+      else jwtService.verifyAsync.mockRejectedValue(new Error('invalid'));
+
+      const result = await service.logout('token');
+
+      expect(refreshTokens.delete).not.toHaveBeenCalled();
+      expect(result.message).toBe('Logged out successfully');
     });
   });
 
@@ -477,7 +657,8 @@ describe('AuthService', () => {
         companyId: 'company-uuid-1',
       });
       expect(result.accessToken).toBe('impersonate-jwt-token');
-      expect(result.refreshToken).toBe('impersonate-jwt-token');
+      expect(result).not.toHaveProperty('refreshToken');
+      expect(refreshTokens.insert).not.toHaveBeenCalled();
       expect(result.defaultRegionCode).toBe('dubai');
       expect(result.regions).toBeDefined();
     });
