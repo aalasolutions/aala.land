@@ -46,6 +46,14 @@ const toolReply = {
   }),
 };
 
+const badRequest = {
+  ok: false,
+  status: 400,
+  statusText: 'Bad Request',
+  headers: { get: () => null },
+  text: async () => '{}',
+};
+
 const build = (
   row: Record<string, unknown> | null = stored(),
   tier: SubscriptionTier = SubscriptionTier.PRO,
@@ -179,6 +187,23 @@ describe('AiSettingsService', () => {
       );
       expect(settingsRepo.upsert).not.toHaveBeenCalled();
       expect(ai.clearCache).not.toHaveBeenCalled();
+    });
+
+    it('refuses a check the provider rejects with the rejected message', async () => {
+      const { service, settingsRepo } = build(null);
+      global.fetch = jest.fn().mockResolvedValue(badRequest) as any;
+      await expect(
+        service.save('company-1', {
+          provider: 'openai',
+          model: 'gpt-test',
+          apiKey: 'sk-new-key-1234',
+        }),
+      ).rejects.toThrow(
+        new BadRequestException(
+          'The provider rejected the request for this model',
+        ),
+      );
+      expect(settingsRepo.upsert).not.toHaveBeenCalled();
     });
 
     it('reuses the stored key for a model change on the same provider', async () => {

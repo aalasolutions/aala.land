@@ -25,6 +25,8 @@ const KNOWN_ERRORS = [
   'Enter the API key for this provider',
   'Saving an AI key is not available right now',
   'This plan does not include this feature',
+  'Save a key before turning it on',
+  'The provider rejected the request for this model',
 ];
 
 export function providerLabel(value) {

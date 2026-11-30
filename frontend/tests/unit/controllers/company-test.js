@@ -35,6 +35,26 @@ module('Unit | Controller | company', function (hooks) {
     );
   });
 
+  test('a quota-exhausted own key shows a role-aware paused line', function (assert) {
+    const controller = controllerWith.call(this, {
+      byok: true,
+      aiKeyConfigured: true,
+      aiKeyStatus: 'quota_exhausted',
+      creditsLimit: 50,
+    });
+    controller.auth = { currentUser: { role: 'company_admin' } };
+    assert.strictEqual(
+      controller.creditUsageLabel,
+      'Your AI key account has run out of quota. AI replies resume once it has quota again.',
+    );
+
+    controller.auth = { currentUser: { role: 'agent' } };
+    assert.strictEqual(
+      controller.creditUsageLabel,
+      'AI replies are paused, the AI key account has no quota. Contact your company admin.',
+    );
+  });
+
   test('creditUsageLabel is null until a limit is known', function (assert) {
     const controller = controllerWith.call(this, { creditsLimit: null });
     assert.strictEqual(controller.creditUsageLabel, null);
@@ -203,6 +223,18 @@ module('Unit | Controller | company', function (hooks) {
       assert.strictEqual(controller.tab, 'regions', 'the URL carries it');
       assert.strictEqual(controller.activeTab, 'general', 'default untouched');
       assert.strictEqual(controller.currentTab, 'regions');
+    });
+
+    test('the AI key tab is offered only to a company admin', function (assert) {
+      const controller = controllerWith.call(this, { tab: 'ai-key' });
+
+      controller.auth = { currentUser: { role: 'agent' } };
+      assert.notOk(controller.settingsTabs.some((t) => t.id === 'ai-key'));
+      assert.strictEqual(controller.currentTab, 'general');
+
+      controller.auth = { currentUser: { role: 'company_admin' } };
+      assert.ok(controller.settingsTabs.some((t) => t.id === 'ai-key'));
+      assert.strictEqual(controller.currentTab, 'ai-key');
     });
 
     test('every offered tab id resolves to itself', function (assert) {

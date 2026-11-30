@@ -13,11 +13,7 @@ import {
 } from '../utils/local-date';
 import { creditDisplayAmount } from '../utils/billing-credit';
 import { regionNameFor } from '../utils/region-name';
-import {
-  AI_KEY_BROKEN,
-  AI_KEY_UNLIMITED,
-  parseAiUsage,
-} from '../utils/ai-usage';
+import { byokUsageLabel, parseAiUsage } from '../utils/ai-usage';
 
 const REFUND_TERMS_PERIOD_END =
   'I agree that the days I have already used are not refunded.';
@@ -65,6 +61,7 @@ export default class CompanyController extends Controller {
   @tracked creditsUsed = null;
   @tracked byok = false;
   @tracked aiKeyConfigured = false;
+  @tracked aiKeyStatus = null;
   @tracked aiKeyConfig = null;
   @tracked aiKeyLoadFailed = false;
   @tracked creditsResetsAt = null;
@@ -255,7 +252,11 @@ export default class CompanyController extends Controller {
 
   get creditUsageLabel() {
     if (this.byok) {
-      return this.aiKeyConfigured ? AI_KEY_UNLIMITED : AI_KEY_BROKEN;
+      return byokUsageLabel(
+        this.aiKeyConfigured,
+        this.aiKeyStatus,
+        this.isCompanyAdmin,
+      );
     }
     if (this.creditsLimit === null) return null;
     const used = this.creditsUsed ?? 0;
@@ -366,7 +367,7 @@ export default class CompanyController extends Controller {
       { id: 'general', label: 'General' },
       { id: 'regions', label: 'Manage Regions' },
       { id: 'ai', label: 'AI Settings' },
-      { id: 'ai-key', label: 'Your AI key' },
+      ...(this.isCompanyAdmin ? [{ id: 'ai-key', label: 'Your AI key' }] : []),
       { id: 'billing', label: 'Billing' },
     ];
   }
@@ -390,11 +391,12 @@ export default class CompanyController extends Controller {
       const usage = parseAiUsage(await this.whatsapp.getAi());
       this.byok = usage.byok;
       this.aiKeyConfigured = usage.keyConfigured;
+      this.aiKeyStatus = usage.keyStatus;
       this.creditsLimit = usage.creditsLimit;
       this.creditsUsed = usage.creditsUsed;
       this.creditsResetsAt = usage.creditsResetsAt;
-    } catch {
-      // The meter keeps its last value; the key panel already shows the saved state.
+    } catch (error) {
+      console.error('[COMPANY] AI usage refresh failed', error?.message);
     }
   }
 

@@ -312,8 +312,14 @@ export class WhatsappService {
         ? enabled
         : !(await this.ai.isEnabledFor(companyId));
     await this.ai.persistEnabled(companyId, next);
-    const { keyConfigured, byok } = await this.ai.getConfig(companyId);
-    this.gateway.emitAi(userId, { enabled: next, keyConfigured, byok });
+    const { keyConfigured, byok, keyStatus } =
+      await this.ai.getConfig(companyId);
+    this.gateway.emitAi(userId, {
+      enabled: next,
+      keyConfigured,
+      byok,
+      keyStatus,
+    });
     return { enabled: next };
   }
 }

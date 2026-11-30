@@ -16,6 +16,8 @@ const row = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
 const build = (stored: Record<string, unknown> | null = row()) => {
   const settingsRepo = {
     findOne: jest.fn().mockResolvedValue(stored),
@@ -177,6 +179,7 @@ describe('AiService key failures', () => {
     const { service, settingsRepo, userRepo, notifications, email } = build();
 
     await call(service, failing());
+    await flush();
 
     expect(settingsRepo.query).toHaveBeenCalledWith(
       expect.stringContaining(
@@ -238,6 +241,7 @@ describe('AiService key failures', () => {
       call(service, failing()),
       call(service, failing()),
     ]);
+    await flush();
 
     expect(settingsRepo.query).toHaveBeenCalledTimes(3);
     expect(notifications.create).toHaveBeenCalledTimes(2);
@@ -308,10 +312,18 @@ describe('AiService key failures', () => {
     expect(settingsRepo.query).not.toHaveBeenCalled();
   });
 
+  it('returns from the turn without waiting for the alerts', async () => {
+    const { service, userRepo, notifications } = build();
+    userRepo.find.mockReturnValue(new Promise(() => undefined));
+    await expect(call(service, failing())).resolves.toBeNull();
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
   it('keeps alerting the other admins when one notification fails', async () => {
     const { service, notifications, email } = build();
     notifications.create.mockRejectedValueOnce(new Error('socket down'));
     await call(service, failing());
+    await flush();
     expect(email.sendAiKeyFailed).toHaveBeenCalledTimes(2);
     expect(notifications.create).toHaveBeenCalledTimes(2);
   });
@@ -343,6 +355,7 @@ describe('AiService quota recovery', () => {
   it('claims quota exhaustion once and alerts, keeping the key usable', async () => {
     const { service, settingsRepo, notifications } = build();
     await call(service, provider(false));
+    await flush();
     expect(settingsRepo.query).toHaveBeenCalledWith(
       expect.stringContaining('"status" = ANY($5)'),
       [

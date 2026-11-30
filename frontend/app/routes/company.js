@@ -103,6 +103,7 @@ export default class CompanyRoute extends AuthenticatedRoute {
     controller.creditAgents = model?.ai?.creditAgents ?? [];
     controller.byok = model?.ai?.byok ?? false;
     controller.aiKeyConfigured = model?.ai?.keyConfigured ?? false;
+    controller.aiKeyStatus = model?.ai?.keyStatus ?? null;
     controller.aiKeyConfig = model?.aiKeyConfig ?? null;
     controller.aiKeyLoadFailed = model?.aiKeyLoadFailed === true;
     controller.aiSuccessMsg = '';

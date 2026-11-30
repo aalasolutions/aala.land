@@ -14,7 +14,8 @@ import {
 } from '../ai-provider';
 import {
   classifyProviderError,
-  errorSummary,
+  errorCode,
+  mentionsTools,
   parseErrorBody,
   retryHintMs,
 } from '../ai-errors';
@@ -30,7 +31,7 @@ const TRANSIENT_CODES: ReadonlySet<string> = new Set([
   'ECONNREFUSED',
 ]);
 
-// Longest wait a provider's body retry hint may ask for; a longer one ends the retries.
+// Longest wait a provider's retry header or body hint may ask for; a longer one ends the retries.
 export const RETRY_HINT_CAP_MS = 20000;
 
 // A reasoning model can take well over 10s to produce one tool call.
@@ -213,7 +214,14 @@ export abstract class BaseAiProvider implements AiProvider {
             const retryAfterS = Number(res.headers?.get?.('retry-after'));
             let delayMs: number;
             if (Number.isFinite(retryAfterS) && retryAfterS > 0) {
-              delayMs = Math.min(retryAfterS * 1000, left);
+              const headerMs = retryAfterS * 1000;
+              if (headerMs > RETRY_HINT_CAP_MS || headerMs > left) {
+                this.logger.warn(
+                  `LLM call to ${this.label} asked to retry in ${headerMs}ms, beyond the ${Math.min(RETRY_HINT_CAP_MS, left)}ms available; not retrying`,
+                );
+                return null;
+              }
+              delayMs = headerMs;
             } else {
               const hintMs = retryHintMs(errorBody);
               if (
@@ -273,6 +281,7 @@ export abstract class BaseAiProvider implements AiProvider {
     body: unknown,
     trace: AiCallTrace,
   ): AiCallTrace['failure'] | null {
+    if (status === 400 && mentionsTools(body)) trace.toolsRejected = true;
     if (!this.byok) {
       trace.error = rawText.slice(0, 500);
       this.logger.error(
@@ -281,8 +290,10 @@ export abstract class BaseAiProvider implements AiProvider {
       return null;
     }
     const failure = classifyProviderError(status, body);
+    const code = errorCode(body);
     trace.error = `HTTP ${status} from ${this.label}`;
     if (failure) trace.failure = failure;
+    if (code) trace.errorCode = code;
     this.logger.error(
       `AI provider ${this.label} returned HTTP ${status} for company ${this.companyId}${failure ? ` (${failure})` : ''}`,
     );
@@ -312,7 +323,7 @@ export abstract class BaseAiProvider implements AiProvider {
     if (trace.failure) return trace.failure;
     if (trace.result === 'not_configured') return 'invalid_key';
     if (trace.result === 'http_error' && trace.httpStatus === 400) {
-      return 'no_tools';
+      return trace.toolsRejected ? 'no_tools' : 'rejected';
     }
     return 'unreachable';
   }
@@ -329,9 +340,9 @@ export abstract class BaseAiProvider implements AiProvider {
       if (!res.ok) {
         const body = parseErrorBody(await res.text().catch(() => ''));
         const failure = classifyProviderError(res.status, body);
-        const summary = errorSummary(body);
+        const code = errorCode(body);
         this.logger.warn(
-          `AI provider ${this.label} model list returned HTTP ${res.status} for company ${this.companyId}${summary ? ` (${summary})` : ''}`,
+          `AI provider ${this.label} model list returned HTTP ${res.status} for company ${this.companyId}${code ? ` (${code})` : ''}`,
         );
         throw new AiProviderError(failure ?? 'unreachable', res.status);
       }

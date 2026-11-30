@@ -6365,6 +6365,12 @@ describe('turn read helpers', () => {
     });
     expect(cardSentences('Only one')).toEqual({ intro: 'Only one', after: '' });
     expect(
+      cardSentences('Is it furnished? No. It is empty. Call us.').intro,
+    ).toBe('Is it furnished? No. It is empty.');
+    expect(cardSentences('Apt. 5 is free. Call. Now. Today.').intro).toBe(
+      'Apt. 5 is free. Call. Now.',
+    );
+    expect(
       cardSentences('Prices are at https://aala.land/pricing/ today.').intro,
     ).toBe('Prices are at https://aala.land/pricing/ today.');
   });
@@ -6734,7 +6740,28 @@ describe('WhatsappAiService on a company AI key', () => {
   it('reports byok and never the hosted address or model in the config', async () => {
     const { service } = build(byokRow());
     const config = await service.getConfig('company-1');
-    expect(config).toEqual({ enabled: true, keyConfigured: true, byok: true });
+    expect(config).toEqual({
+      enabled: true,
+      keyConfigured: true,
+      byok: true,
+      keyStatus: 'valid',
+    });
+  });
+
+  it('reports the stored key status beside byok without a second settings read', async () => {
+    const { settingsRepo, service } = build(
+      byokRow({ status: 'quota_exhausted' }),
+    );
+    const config = await service.getConfig('company-1');
+    expect(config.keyStatus).toBe('quota_exhausted');
+    expect(settingsRepo.findOne).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a null key status on the hosted model', async () => {
+    const { service } = build(byokRow(), SubscriptionTier.FREE);
+    const config = await service.getConfig('company-1');
+    expect(config.byok).toBe(false);
+    expect(config.keyStatus).toBeNull();
   });
 
   it.each([

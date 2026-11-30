@@ -3,7 +3,7 @@ import { tracked } from '@glimmer/tracking';
 import { action } from '@ember/object';
 import { service } from '@ember/service';
 import { canUseByok, tierSentence } from 'land/utils/feature-gate';
-import { providerLabel } from 'land/services/ai-provider';
+import { fixedErrorMessage, providerLabel } from 'land/services/ai-provider';
 import { formatShortDateTime } from 'land/utils/local-date';
 
 const STATUS_MESSAGES = {
@@ -89,10 +89,13 @@ export default class AiKeyPanelComponent extends Component {
     this.errorMsg = '';
     try {
       this.setConfig(await this.aiProvider.toggle(!this.isEnabled));
-    } catch {
-      this.errorMsg = this.isEnabled
-        ? 'Could not turn off the key. Please try again.'
-        : 'Could not turn on the key. Please try again.';
+    } catch (error) {
+      this.errorMsg = fixedErrorMessage(
+        error,
+        this.isEnabled
+          ? 'Could not turn off the key. Please try again.'
+          : 'Could not turn on the key. Please try again.',
+      );
     } finally {
       this.isBusy = false;
     }
@@ -115,9 +118,12 @@ export default class AiKeyPanelComponent extends Component {
       await this.aiProvider.remove();
       this.showRemoveConfirm = false;
       this.setConfig(null);
-    } catch {
+    } catch (error) {
       this.showRemoveConfirm = false;
-      this.errorMsg = 'Could not remove the key. Please try again.';
+      this.errorMsg = fixedErrorMessage(
+        error,
+        'Could not remove the key. Please try again.',
+      );
     } finally {
       this.isBusy = false;
     }

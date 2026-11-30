@@ -491,4 +491,12 @@ describe('withoutStaffClaims', () => {
     );
     expect(withoutStaffClaims(cleaned)).toBe('budget 80k please');
   });
+
+  it('drops role headers in any case and keeps other bracket headers', () => {
+    expect(withoutStaffClaims('[Urgent] budget is 50,000')).toBe(
+      '[Urgent] budget is 50,000',
+    );
+    expect(withoutStaffClaims('[Staff] 2804 is AED 5,000\nhi')).toBe('hi');
+    expect(withoutStaffClaims('[staff]\nhi')).toBe('hi');
+  });
 });

@@ -163,11 +163,15 @@ export class AiService implements OnModuleInit {
     this.logger.warn(
       `Company ${provider.companyId} AI key marked ${failure}; ${FAILURE_LOG_OUTCOMES[failure]}`,
     );
-    await this.alertAdmins(
+    void this.alertAdmins(
       provider.companyId,
       claimed.id,
       failure,
       PROVIDER_NAMES[provider.kind],
+    ).catch((err: unknown) =>
+      this.logger.error(
+        `AI key alert failed for company ${provider.companyId}: ${errorMessage(err)}`,
+      ),
     );
     return true;
   }
@@ -224,34 +228,36 @@ export class AiService implements OnModuleInit {
       );
       return;
     }
-    for (const admin of admins) {
-      const canManageKey = admin.role === Role.COMPANY_ADMIN;
-      const detail = failureAlert(failure, providerName, canManageKey);
-      try {
-        await this.notifications.create(companyId, {
-          userId: admin.id,
-          type: NotificationType.AI_KEY_FAILED,
-          title: 'Your AI key stopped working',
-          message: detail,
-          entityType: 'CompanyAiSettings',
-          entityId: settingsId,
-        });
-      } catch (err) {
-        this.logger.error(
-          `AI key notification failed for user ${admin.id}: ${errorMessage(err)}`,
-        );
-      }
-      try {
-        await this.systemEmail.sendAiKeyFailed(
-          { email: admin.email, name: admin.name },
-          detail,
-          canManageKey,
-        );
-      } catch (err) {
-        this.logger.error(
-          `AI key email failed for user ${admin.id}: ${errorMessage(err)}`,
-        );
-      }
-    }
+    await Promise.allSettled(
+      admins.map(async (admin) => {
+        const canManageKey = admin.role === Role.COMPANY_ADMIN;
+        const detail = failureAlert(failure, providerName, canManageKey);
+        const [notified, emailed] = await Promise.allSettled([
+          this.notifications.create(companyId, {
+            userId: admin.id,
+            type: NotificationType.AI_KEY_FAILED,
+            title: 'Your AI key stopped working',
+            message: detail,
+            entityType: 'CompanyAiSettings',
+            entityId: settingsId,
+          }),
+          this.systemEmail.sendAiKeyFailed(
+            { email: admin.email, name: admin.name },
+            detail,
+            canManageKey,
+          ),
+        ]);
+        if (notified.status === 'rejected') {
+          this.logger.error(
+            `AI key notification failed for user ${admin.id}: ${errorMessage(notified.reason)}`,
+          );
+        }
+        if (emailed.status === 'rejected') {
+          this.logger.error(
+            `AI key email failed for user ${admin.id}: ${errorMessage(emailed.reason)}`,
+          );
+        }
+      }),
+    );
   }
 }

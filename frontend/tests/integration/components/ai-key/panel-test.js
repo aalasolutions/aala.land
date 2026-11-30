@@ -224,6 +224,20 @@ module('Integration | Component | ai-key/panel', function (hooks) {
     assert.deepEqual(this.changes, [{ ...STORED, enabled: false }]);
   });
 
+  test('a failed toggle shows the fixed backend message', async function (assert) {
+    this.responses['POST /ai/provider/toggle'] = () => {
+      throw new Error('Save a key before turning it on');
+    };
+    this.set('config', { ...STORED, enabled: false });
+    await render(hbs`<AiKey::Panel @config={{this.config}} @tier="PRO" />`);
+
+    await click('[data-test-ai-key-toggle]');
+
+    assert
+      .dom('[data-test-ai-key-action-error]')
+      .hasText('Save a key before turning it on.');
+  });
+
   test('model options are labeled with the backend name, falling back to the id', async function (assert) {
     this.responses['POST /ai/provider/models'] = () => ({
       success: true,

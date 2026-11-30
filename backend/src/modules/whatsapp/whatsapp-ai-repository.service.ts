@@ -1134,13 +1134,15 @@ export class WhatsappAiRepositoryService
   ): Promise<boolean> {
     return this.settingsRepo.manager.transaction(async (manager) => {
       await acquireCompanyLock(manager, companyId);
-      const [deleted]: [{ id: string }[], number] = await manager.query(
-        `DELETE FROM "whatsapp_ai_conversations"
-          WHERE "id" = $1 AND "company_id" = $2 AND "messages_count" = 0
-         RETURNING "id"`,
-        [conversationId, companyId],
-      );
+      const [deleted]: [{ id: string; charged: boolean }[], number] =
+        await manager.query(
+          `DELETE FROM "whatsapp_ai_conversations"
+            WHERE "id" = $1 AND "company_id" = $2 AND "messages_count" = 0
+           RETURNING "id", "charged"`,
+          [conversationId, companyId],
+        );
       if (!deleted[0]) return false;
+      if (!deleted[0].charged) return true;
       await manager.query(
         `UPDATE "ai_credit_usage"
             SET "credits_used" = GREATEST("credits_used" - 1, 0), "updated_at" = now()

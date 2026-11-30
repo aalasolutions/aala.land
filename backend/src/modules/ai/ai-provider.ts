@@ -34,6 +34,8 @@ export interface AiCallTrace {
   httpStatus?: number;
   error?: string;
   failure?: AiKeyFailure;
+  errorCode?: string;
+  toolsRejected?: boolean;
 }
 
 export interface CompletionRequest {
@@ -57,7 +59,12 @@ export interface AiModelOption {
   maxOutputTokens: number | null;
 }
 
-export type AiCheckOutcome = 'ok' | AiKeyFailure | 'no_tools' | 'unreachable';
+export type AiCheckOutcome =
+  | 'ok'
+  | AiKeyFailure
+  | 'no_tools'
+  | 'rejected'
+  | 'unreachable';
 
 // One strategy per provider; the loop only ever sees OpenAI chat format in and out.
 export interface AiProvider {

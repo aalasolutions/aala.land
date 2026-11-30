@@ -1,7 +1,8 @@
 import {
   classifyProviderError,
   errorCodes,
-  errorSummary,
+  errorCode,
+  mentionsTools,
   retryHintMs,
 } from './ai-errors';
 
@@ -126,44 +127,45 @@ describe('retryHintMs', () => {
   });
 });
 
-describe('errorSummary', () => {
-  it('reads an Anthropic error type and message', () => {
+describe('errorCode', () => {
+  it('reads an Anthropic error type without the message', () => {
     expect(
-      errorSummary({
+      errorCode({
         type: 'error',
         error: {
           type: 'invalid_request_error',
           message: 'lifecycle: Input should be a valid list',
         },
       }),
-    ).toBe('invalid_request_error: lifecycle: Input should be a valid list');
+    ).toBe('invalid_request_error');
   });
 
-  it('reads a Gemini error status and message', () => {
+  it('reads a Gemini error status when the code is numeric', () => {
     expect(
-      errorSummary({
+      errorCode({
         error: {
           code: 400,
           status: 'INVALID_ARGUMENT',
           message: 'Invalid page size',
         },
       }),
-    ).toBe('INVALID_ARGUMENT: Invalid page size');
+    ).toBe('INVALID_ARGUMENT');
   });
 
-  it('redacts key-like tokens and caps the length', () => {
-    const summary = errorSummary({
-      error: {
-        code: 'invalid_api_key',
-        message: `Incorrect API key provided: sk-proj-****abcd. ${'x'.repeat(300)}`,
-      },
-    });
-    expect(summary).not.toContain('sk-');
-    expect(summary).toHaveLength(200);
+  it('returns null without an error object or a string identifier', () => {
+    expect(errorCode(null)).toBeNull();
+    expect(errorCode({ ok: true })).toBeNull();
+    expect(errorCode({ error: { message: 'sk-proj-abcd' } })).toBeNull();
   });
+});
 
-  it('returns null without an error object', () => {
-    expect(errorSummary(null)).toBeNull();
-    expect(errorSummary({ ok: true })).toBeNull();
+describe('mentionsTools', () => {
+  it.each([
+    [{ error: { message: 'Tools are not supported' } }, true],
+    [{ error: { message: 'FUNCTION calling is disabled' } }, true],
+    [{ error: { message: 'Invalid max_tokens' } }, false],
+    [null, false],
+  ])('reads %j as %p', (body, expected) => {
+    expect(mentionsTools(body)).toBe(expected);
   });
 });

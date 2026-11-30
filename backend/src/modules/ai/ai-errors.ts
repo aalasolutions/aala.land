@@ -132,17 +132,22 @@ export function parseErrorBody(text: string): unknown {
   }
 }
 
-const KEY_LIKE = /\b(?:sk-|AIza)[\w*.-]*/g;
-
-// The provider's own error type and message for logs, with key-like tokens redacted.
-export function errorSummary(body: unknown): string | null {
+// The provider's own error type, code or status for logs; the message text is never returned.
+export function errorCode(body: unknown): string | null {
   const error = errorRecords(body)[0];
   if (!error) return null;
-  const kind = [error['type'], error['code'], error['status']].find(
-    (value): value is string => typeof value === 'string',
+  return (
+    [error['type'], error['code'], error['status']].find(
+      (value): value is string => typeof value === 'string',
+    ) ?? null
   );
-  const message =
-    typeof error['message'] === 'string' ? error['message'] : undefined;
-  const summary = [kind, message].filter(Boolean).join(': ');
-  return summary ? summary.replace(KEY_LIKE, '[redacted]').slice(0, 200) : null;
+}
+
+// True when a provider's error message names tools or function calling.
+export function mentionsTools(body: unknown): boolean {
+  return errorRecords(body).some(
+    (error) =>
+      typeof error['message'] === 'string' &&
+      /tool|function/i.test(error['message']),
+  );
 }

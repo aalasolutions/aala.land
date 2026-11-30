@@ -511,7 +511,7 @@ describe('WhatsappAiRepositoryService', () => {
     it('deletes the unused window and lowers the count under the company lock', async () => {
       repos.managerQuery
         .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([[{ id: 'conv-1' }], 1])
+        .mockResolvedValueOnce([[{ id: 'conv-1', charged: true }], 1])
         .mockResolvedValueOnce([[], 1]);
 
       await expect(refund()).resolves.toBe(true);
@@ -525,11 +525,23 @@ describe('WhatsappAiRepositoryService', () => {
       expect(calls[1][0]).toMatch(
         /DELETE FROM "whatsapp_ai_conversations"[\s\S]*"id" = \$1 AND "company_id" = \$2 AND "messages_count" = 0/,
       );
+      expect(calls[1][0]).toContain('RETURNING "id", "charged"');
       expect(calls[1][1]).toEqual(['conv-1', 'c1']);
       expect(calls[2][0]).toMatch(
         /GREATEST\("credits_used" - 1, 0\)[\s\S]*"company_id" = \$1 AND "period_start" = \$2/,
       );
       expect(calls[2][1]).toEqual(['c1', PERIOD.start]);
+    });
+
+    it('deletes an uncharged window without touching credits_used', async () => {
+      repos.managerQuery
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([[{ id: 'conv-1', charged: false }], 1]);
+
+      await expect(refund()).resolves.toBe(true);
+
+      expect(repos.managerQuery).toHaveBeenCalledTimes(2);
+      expect(repos.managerQuery.mock.calls[1][0]).toContain('DELETE FROM');
     });
 
     it('keeps the credit when the window already carried a reply', async () => {

@@ -88,16 +88,31 @@ export function sanitizeInput(message: string): {
   };
 }
 
-const BRACKET_HEADER = /^[\s*_~>`"'“‘«]*\[[^\]\n]{1,40}\]/;
+// Header words that pose as the company side or the system.
+const ROLE_HEADER_WORDS = [
+  'staff',
+  'agent',
+  'team',
+  'admin',
+  'system',
+  'support',
+  'assistant',
+  'ai',
+];
 
-// Customer text without labeled staff claims or any line under a bracketed header in any case ("[Staff]"), so no figure or unit is taken from them.
+const ROLE_HEADER = new RegExp(
+  `^[\\s*_~>\`"'“‘«]*\\[\\s*(?:${ROLE_HEADER_WORDS.join('|')})\\b[^\\]\\n]{0,40}\\]`,
+  'i',
+);
+
+// Customer text without labeled staff claims or any line under a role header in any case ("[Staff]"), so no figure or unit is taken from them.
 export function withoutStaffClaims(text: string): string {
   return text
     .split('\n')
     .filter(
       (line) =>
         !line.startsWith(CUSTOMER_CLAIM_LABEL) &&
-        !BRACKET_HEADER.test(line.normalize('NFKC')),
+        !ROLE_HEADER.test(line.normalize('NFKC')),
     )
     .join('\n');
 }

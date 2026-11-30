@@ -276,6 +276,27 @@ describe('AI provider adapters', () => {
       expect(trace.result).toBe('ok');
     });
 
+    it('stops without waiting when the Retry-After header exceeds the cap', async () => {
+      global.fetch = jest.fn().mockResolvedValue({
+        ...failed(429, '{"error":{"type":"rate_limit_error"}}'),
+        headers: {
+          get: (name: string) => (name === 'retry-after' ? '30' : null),
+        },
+      }) as any;
+      const trace = newTrace();
+
+      const raw = await createByokProvider('anthropic', identity).complete(
+        request(),
+        trace,
+        Date.now() + 60000,
+        { maxRetries: 2 },
+      );
+
+      expect(raw).toBeNull();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(trace.result).toBe('http_error');
+    });
+
     it('stops without waiting when the body hint exceeds the time left', async () => {
       global.fetch = jest
         .fn()
@@ -322,6 +343,26 @@ describe('AI provider adapters', () => {
 
       expect(global.fetch).toHaveBeenCalledTimes(2);
       expect(trace.result).toBe('ok');
+    });
+
+    it('leaves a BYOK 400 unclassified and keeps only the provider code', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          failed(
+            400,
+            '{"error":{"type":"invalid_request_error","message":"secret detail"}}',
+          ),
+        ) as any;
+      const trace = newTrace();
+      await createByokProvider('anthropic', identity).complete(
+        request(),
+        trace,
+        Date.now() + 60000,
+      );
+      expect(trace.failure).toBeUndefined();
+      expect(trace.errorCode).toBe('invalid_request_error');
+      expect(JSON.stringify(trace)).not.toContain('secret detail');
     });
 
     it('keeps the hosted body in the trace as before', async () => {
@@ -492,6 +533,12 @@ describe('AI provider adapters', () => {
       ],
       [failed(402, '{}'), 'quota_exhausted'],
       [failed(400, '{"error":{"message":"tools not supported"}}'), 'no_tools'],
+      [
+        failed(400, '{"error":{"message":"Function calling is not enabled"}}'),
+        'no_tools',
+      ],
+      [failed(400, '{"error":{"message":"Invalid max_tokens"}}'), 'rejected'],
+      [failed(400, '{}'), 'rejected'],
       [failed(503, '{}'), 'unreachable'],
       [chatReply({ content: 'I cannot' }), 'no_tools'],
     ])('reports %j as %s', async (response, outcome) => {
@@ -682,7 +729,7 @@ describe('AI provider adapters', () => {
       );
     });
 
-    it('logs the provider error type and message when a list fails', async () => {
+    it('logs only the provider error type when a list fails', async () => {
       const warned = jest.spyOn(Logger.prototype, 'warn');
       global.fetch = jest
         .fn()
@@ -694,10 +741,9 @@ describe('AI provider adapters', () => {
         ) as any;
       await expect(
         createByokProvider('anthropic', identity).listModels(),
-      ).rejects.toMatchObject({ httpStatus: 400 });
-      expect(warned.mock.calls[0][0]).toContain(
-        '(invalid_request_error: lifecycle: Input should be a valid list)',
-      );
+      ).rejects.toMatchObject({ outcome: 'unreachable', httpStatus: 400 });
+      expect(warned.mock.calls[0][0]).toContain('(invalid_request_error)');
+      expect(warned.mock.calls[0][0]).not.toContain('lifecycle');
     });
 
     it('throws only the classified outcome when a list fails', async () => {

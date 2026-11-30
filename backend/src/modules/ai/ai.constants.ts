@@ -27,6 +27,7 @@ export const BYOK_TIERS: readonly SubscriptionTier[] = [
 export const CHECK_MESSAGES: Record<Exclude<AiCheckOutcome, 'ok'>, string> = {
   invalid_key: 'The key was rejected by the provider',
   no_tools: 'This model cannot use tools',
+  rejected: 'The provider rejected the request for this model',
   model_unavailable: 'This model is not available for this key',
   unreachable: 'Could not reach the provider, try again',
   quota_exhausted: 'The provider account has no quota',
@@ -58,13 +59,15 @@ const pausedUntilSaved = (canManageKey: boolean): string =>
   `AI replies are paused until ${canManageKey ? 'a working key is saved' : 'a company admin saves a working key'} in the ${AI_KEY_TAB_LABEL} tab on the Company page.`;
 
 // What happens to replies after each failure; a quota failure keeps the key and retries every turn.
-const FAILURE_OUTCOMES: Record<AiKeyFailure, (canManageKey: boolean) => string> =
-  {
-    invalid_key: pausedUntilSaved,
-    model_unavailable: pausedUntilSaved,
-    quota_exhausted: () =>
-      'AI replies resume on their own once that account has quota again.',
-  };
+const FAILURE_OUTCOMES: Record<
+  AiKeyFailure,
+  (canManageKey: boolean) => string
+> = {
+  invalid_key: pausedUntilSaved,
+  model_unavailable: pausedUntilSaved,
+  quota_exhausted: () =>
+    'AI replies resume on their own once that account has quota again.',
+};
 
 export const FAILURE_LOG_OUTCOMES: Record<AiKeyFailure, string> = {
   invalid_key: 'AI replies are paused until a working key is saved',

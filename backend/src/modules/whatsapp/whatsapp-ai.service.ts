@@ -707,10 +707,10 @@ function readNote(read: TurnRead): string {
     : '';
 }
 
-// A dot after these ends no sentence ("rent vs. sale").
-const ABBREVIATIONS = ['vs', 'e.g', 'i.e', 'approx', 'apt', 'no'];
+// A dot after these ends no sentence ("rent vs. sale"); "apt." only before a number ("Apt. 5").
+const ABBREVIATIONS = ['vs', 'e.g', 'i.e', 'approx'];
 const SENTENCE_END = new RegExp(
-  `(?<=[.!?؟۔])(?<!\\b(?:${ABBREVIATIONS.map(escapeRegExp).join('|')})\\.)\\s+`,
+  `(?<=[.!?؟۔])(?<!\\b(?:${ABBREVIATIONS.map(escapeRegExp).join('|')})\\.)(?!(?<=\\bapt\\.)\\s+\\d)\\s+`,
   'iu',
 );
 const LIST_LINE =
@@ -997,10 +997,15 @@ export class WhatsappAiService implements OnModuleInit {
 
   async getConfig(companyId: string) {
     const provider = await this.resolveProvider(companyId);
+    // Served from the settings cache the resolve above just filled.
+    const keyStatus = provider.byok
+      ? ((await this.ai.getSettings(companyId))?.status ?? null)
+      : null;
     return {
       enabled: await this.isEnabledFor(companyId),
       keyConfigured: provider.isConfigured(),
       byok: provider.byok,
+      keyStatus,
     };
   }
 

@@ -528,11 +528,12 @@ describe('WhatsappService', () => {
       expect(ai.persistEnabled).toHaveBeenCalledWith('company-1', false);
     });
 
-    it('announces whether the resolved provider is configured and whether it is the company key', async () => {
+    it('announces whether the resolved provider is configured, whether it is the company key, and its key status', async () => {
       ai.getConfig.mockResolvedValue({
         enabled: false,
         keyConfigured: false,
         byok: true,
+        keyStatus: 'quota_exhausted',
       });
 
       await service.toggleAi('user-1', 'company-1', true);
@@ -542,6 +543,7 @@ describe('WhatsappService', () => {
         enabled: true,
         keyConfigured: false,
         byok: true,
+        keyStatus: 'quota_exhausted',
       });
     });
 
