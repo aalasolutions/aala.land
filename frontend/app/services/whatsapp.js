@@ -405,6 +405,11 @@ export default class WhatsappService extends Service {
     this._resyncPending = false;
   }
 
+  // After a token renewal: reopen a refused socket; an active one picks up the token on reconnect.
+  resumeSocket() {
+    if (this._wanted) this.connectSocket();
+  }
+
   // Logout and access loss only.
   disconnectSocket() {
     this._stopSocket();

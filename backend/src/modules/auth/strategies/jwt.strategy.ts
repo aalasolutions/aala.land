@@ -7,6 +7,7 @@ import { Repository } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Role } from '../../../shared/enums/roles.enum';
+import { TOKEN_TYPE, isTokenType } from '../token-type';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -30,7 +31,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     companyId: string | null;
     role: string;
     impersonatedBy?: string;
+    typ?: string;
   }) {
+    if (!isTokenType(payload, TOKEN_TYPE.ACCESS)) {
+      throw new UnauthorizedException('Access token required');
+    }
+
     const user = await this.usersRepository.findOne({
       where: { id: payload.sub },
       select: {

@@ -1,6 +1,19 @@
 import Service, { service } from '@ember/service';
 import { tracked } from '@glimmer/tracking';
 import config from 'land/config/environment';
+import { tokenExpiresAt } from 'land/utils/token-expiry';
+
+export const SESSION_STORAGE_KEY = 'aala-session';
+
+// The stored session, or null when it is missing or malformed.
+function readStoredSession() {
+  try {
+    const session = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY));
+    return session?.data?.authenticated ? session : null;
+  } catch {
+    return null;
+  }
+}
 
 export default class SessionService extends Service {
   @service router;
@@ -45,12 +58,10 @@ export default class SessionService extends Service {
   }
 
   restoreFromStorage() {
-    const stored = localStorage.getItem('aala-session');
-    if (stored) {
+    if (localStorage.getItem(SESSION_STORAGE_KEY)) {
       try {
-        const session = JSON.parse(stored);
-        if (!session?.data?.authenticated)
-          throw new Error('Invalid session structure');
+        const session = readStoredSession();
+        if (!session) throw new Error('Invalid session structure');
         this.data = session.data;
         this.isAuthenticated = !!session.isAuthenticated;
 
@@ -65,7 +76,7 @@ export default class SessionService extends Service {
           'aala-impersonator-session',
         );
       } catch {
-        localStorage.removeItem('aala-session');
+        localStorage.removeItem(SESSION_STORAGE_KEY);
         localStorage.removeItem('aala-region');
         localStorage.removeItem('aala-impersonator-session');
       }
@@ -74,7 +85,7 @@ export default class SessionService extends Service {
 
   saveToStorage() {
     localStorage.setItem(
-      'aala-session',
+      SESSION_STORAGE_KEY,
       JSON.stringify({
         data: this.data,
         isAuthenticated: this.isAuthenticated,
@@ -125,6 +136,42 @@ export default class SessionService extends Service {
       bundle.regions || [],
       bundle.defaultRegionCode || null,
     );
+  }
+
+  // Stores a rotated token pair; storage is skipped when another tab now holds a different user there.
+  updateTokens({ accessToken, refreshToken }) {
+    this.data = {
+      authenticated: { ...this.data.authenticated, accessToken, refreshToken },
+    };
+    const storedUserId = readStoredSession()?.data.authenticated.user?.id;
+    if (storedUserId === this.data.authenticated.user?.id) {
+      this.saveToStorage();
+    }
+  }
+
+  // Tabs share storage: adopts a pair another tab rotated for the same user; true when adopted.
+  adoptStoredTokens() {
+    const stored = readStoredSession()?.data.authenticated;
+    const current = this.data.authenticated;
+    if (
+      !this.isAuthenticated ||
+      !stored?.accessToken ||
+      !current?.user?.id ||
+      stored.user?.id !== current.user.id ||
+      stored.accessToken === current.accessToken ||
+      (tokenExpiresAt(stored.accessToken) ?? 0) <
+        (tokenExpiresAt(current.accessToken) ?? 0)
+    ) {
+      return false;
+    }
+    this.data = {
+      authenticated: {
+        ...current,
+        accessToken: stored.accessToken,
+        refreshToken: stored.refreshToken,
+      },
+    };
+    return true;
   }
 
   impersonate(authData) {
@@ -180,22 +227,17 @@ export default class SessionService extends Service {
     }
   }
 
-  async invalidate() {
-    if (this.data.authenticated?.refreshToken) {
-      try {
-        await fetch(`${config.APP.API_BASE}/auth/logout`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.data.authenticated.accessToken}`,
-          },
-          body: JSON.stringify({
-            refreshToken: this.data.authenticated.refreshToken,
-          }),
-        });
-      } catch {
-        // Ignore backend logout errors - proceed with local cleanup
-      }
+  // revoke false: another tab already logged out, so the server call is skipped.
+  async invalidate({ revoke = true } = {}) {
+    if (revoke && this.data.authenticated?.refreshToken) {
+      // Fire-and-forget: local cleanup and the redirect never wait on the network.
+      fetch(`${config.APP.API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          refreshToken: this.data.authenticated.refreshToken,
+        }),
+      }).catch(() => {});
     }
 
     this.isAuthenticated = false;
@@ -212,7 +254,7 @@ export default class SessionService extends Service {
         whatsappConfigured: false,
       },
     };
-    localStorage.removeItem('aala-session');
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem('aala-impersonator-session');
     this.region.clear();
   }

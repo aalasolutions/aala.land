@@ -17,11 +17,11 @@ export default class SocketService extends Service {
     const apiBase = ENV.APP.API_BASE || 'http://localhost:3010/v1';
     const apiUrl =
       ENV.APP.API_URL || new URL(apiBase, window.location.origin).origin;
-    const token = this.auth.token;
-    if (!token) return;
+    if (!this.auth.token) return;
 
     this.socket = io(apiUrl, {
-      auth: { token },
+      // Function form: each reconnect sends the current, possibly renewed, token.
+      auth: (cb) => cb({ token: this.auth.token }),
     });
 
     this.socket.on('connect', () => {
@@ -46,6 +46,11 @@ export default class SocketService extends Service {
   off(eventName, handler) {
     if (!this.socket || typeof handler !== 'function') return;
     this.socket.off(eventName, handler);
+  }
+
+  // A socket refused at handshake does not retry on its own; reopen it after a token renewal.
+  resume() {
+    if (this.socket && !this.socket.active) this.socket.connect();
   }
 
   disconnect() {

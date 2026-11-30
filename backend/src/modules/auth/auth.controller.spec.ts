@@ -45,6 +45,7 @@ describe('AuthController', () => {
             validateUser: jest.fn(),
             login: jest.fn(),
             refresh: jest.fn(),
+            logout: jest.fn(),
             forgotPassword: jest.fn(),
             resetPassword: jest.fn(),
             impersonateLogin: jest.fn(),
@@ -114,23 +115,19 @@ describe('AuthController', () => {
   });
 
   describe('refresh', () => {
-    it('returns new accessToken', async () => {
+    it('exchanges the refresh token from the body for a new pair', async () => {
       authService.refresh.mockResolvedValue({
         accessToken: 'new-token',
-      } as any);
+        refreshToken: 'new-refresh',
+      });
 
-      const req = {
-        user: {
-          userId: 'user-uuid-1',
-          email: 'admin@test.com',
-          companyId: 'c1',
-          role: 'admin',
-          regionCodes: ['dubai'],
-        },
-      };
-      const result = (await controller.refresh(req)) as any;
+      const result = await controller.refresh({ refreshToken: 'old-refresh' });
 
-      expect(result.accessToken).toBe('new-token');
+      expect(authService.refresh).toHaveBeenCalledWith('old-refresh');
+      expect(result).toEqual({
+        accessToken: 'new-token',
+        refreshToken: 'new-refresh',
+      });
     });
   });
 
@@ -192,8 +189,14 @@ describe('AuthController', () => {
   });
 
   describe('logout', () => {
-    it('returns success message', async () => {
-      const result = await controller.logout();
+    it('revokes the refresh token from the body', async () => {
+      authService.logout.mockResolvedValue({
+        message: 'Logged out successfully',
+      });
+
+      const result = await controller.logout({ refreshToken: 'old-refresh' });
+
+      expect(authService.logout).toHaveBeenCalledWith('old-refresh');
       expect(result.message).toBe('Logged out successfully');
     });
   });

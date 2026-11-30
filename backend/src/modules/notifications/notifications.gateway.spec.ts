@@ -21,9 +21,12 @@ describe('NotificationsGateway', () => {
 
   beforeEach(() => {
     jwtService = {
-      verifyAsync: jest
-        .fn()
-        .mockResolvedValue({ sub: 'user-1', companyId: 'co-1', exp: 1900000000 }),
+      verifyAsync: jest.fn().mockResolvedValue({
+        sub: 'user-1',
+        companyId: 'co-1',
+        exp: 1900000000,
+        typ: 'access',
+      }),
     };
     usersRepository = {
       findOne: jest
@@ -92,6 +95,23 @@ describe('NotificationsGateway', () => {
     [
       'bad JWT',
       () => jwtService.verifyAsync.mockRejectedValue(new Error('jwt expired')),
+    ],
+    [
+      'refresh token',
+      () =>
+        jwtService.verifyAsync.mockResolvedValue({
+          sub: 'user-1',
+          companyId: 'co-1',
+          typ: 'refresh',
+        }),
+    ],
+    [
+      'token without a type marker',
+      () =>
+        jwtService.verifyAsync.mockResolvedValue({
+          sub: 'user-1',
+          companyId: 'co-1',
+        }),
     ],
     ['inactive user', () => usersRepository.findOne.mockResolvedValue(null)],
   ])(

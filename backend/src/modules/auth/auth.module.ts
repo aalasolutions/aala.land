@@ -12,6 +12,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { User } from '../users/entities/user.entity';
 import { Company } from '../companies/entities/company.entity';
 import { ImpersonateService } from './impersonate.service';
+import { RefreshToken } from './entities/refresh-token.entity';
 import { LockModule } from '@modules/lock/lock.module';
 import { EmailModule } from '@modules/email/email.module';
 import { jwtExpiresIn } from './jwt-expires-in';
@@ -22,7 +23,7 @@ import { jwtExpiresIn } from './jwt-expires-in';
     CompaniesModule,
     LockModule,
     EmailModule,
-    TypeOrmModule.forFeature([User, Company]),
+    TypeOrmModule.forFeature([User, Company, RefreshToken]),
     PassportModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],

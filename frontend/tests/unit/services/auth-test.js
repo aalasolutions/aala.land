@@ -1,6 +1,8 @@
 import { module, test } from 'qunit';
 import { setupTest } from 'land/tests/helpers';
 import Service from '@ember/service';
+import { RENEWAL } from 'land/services/auth';
+import { SESSION_STORAGE_KEY } from 'land/services/session';
 
 class MockSessionService extends Service {
   isAuthenticated = true;
@@ -94,7 +96,6 @@ module('Unit | Service | auth', function (hooks) {
 
     const mockResponse = {
       accessToken: 'imp-token',
-      refreshToken: 'imp-refresh',
       user: {
         id: 'u1',
         name: 'Jane',
@@ -233,5 +234,471 @@ module('Unit | Service | auth', function (hooks) {
     await service.logout();
 
     assert.deepEqual(calls, ['socket', 'whatsapp']);
+  });
+});
+
+function fakeJwt(expSeconds) {
+  const encode = (value) =>
+    btoa(JSON.stringify(value))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  return `${encode({ alg: 'HS256' })}.${encode({ exp: expSeconds })}.sig`;
+}
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+function jsonResponse(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+module('Unit | Service | auth | token renewal', function (hooks) {
+  setupTest(hooks);
+
+  hooks.beforeEach(function () {
+    this.calls = [];
+    const calls = this.calls;
+
+    this.owner.register(
+      'service:session',
+      class extends Service {
+        isAuthenticated = true;
+        isImpersonating = false;
+        data = {
+          authenticated: {
+            accessToken: fakeJwt(nowSeconds() - 60),
+            refreshToken: 'refresh-1',
+            user: null,
+          },
+        };
+        // Pair another tab wrote to shared storage, adopted on the next read.
+        storedPair = null;
+        adoptStoredTokens() {
+          if (!this.storedPair) return false;
+          this.data = {
+            authenticated: { ...this.data.authenticated, ...this.storedPair },
+          };
+          this.storedPair = null;
+          return true;
+        }
+        updateTokens({ accessToken, refreshToken }) {
+          this.data = {
+            authenticated: {
+              ...this.data.authenticated,
+              accessToken,
+              refreshToken,
+            },
+          };
+        }
+        async invalidate(options) {
+          calls.push(
+            options?.revoke === false ? 'invalidate:local' : 'invalidate',
+          );
+          this.isAuthenticated = false;
+          this.data = {
+            authenticated: { accessToken: null, refreshToken: null },
+          };
+        }
+      },
+    );
+    this.owner.register(
+      'service:router',
+      class extends Service {
+        transitionTo(name) {
+          calls.push(`transition:${name}`);
+        }
+      },
+    );
+    this.owner.register(
+      'service:socket',
+      class extends Service {
+        resume() {
+          calls.push('socket:resume');
+        }
+        disconnect() {
+          calls.push('socket:disconnect');
+        }
+      },
+    );
+    this.owner.register(
+      'service:whatsapp',
+      class extends Service {
+        resumeSocket() {
+          calls.push('whatsapp:resume');
+        }
+        disconnectSocket() {
+          calls.push('whatsapp:disconnect');
+        }
+      },
+    );
+    this.owner.register(
+      'service:ui-settings',
+      class extends Service {
+        reset() {}
+      },
+    );
+
+    this.originalFetch = globalThis.fetch;
+  });
+
+  hooks.afterEach(function () {
+    globalThis.fetch = this.originalFetch;
+  });
+
+  test('refresh posts the refresh token, stores the rotated pair and resumes both sockets', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    let request = null;
+    globalThis.fetch = (url, options) => {
+      request = { url, options };
+      return Promise.resolve(
+        jsonResponse(200, {
+          data: { accessToken: newAccess, refreshToken: 'refresh-2' },
+        }),
+      );
+    };
+
+    assert.strictEqual(await service.refresh(), RENEWAL.RENEWED);
+    assert.true(request.url.endsWith('/auth/refresh'));
+    assert.deepEqual(JSON.parse(request.options.body), {
+      refreshToken: 'refresh-1',
+    });
+    assert.strictEqual(service.token, newAccess);
+    assert.strictEqual(service.refreshToken, 'refresh-2');
+    assert.deepEqual(this.calls, ['socket:resume', 'whatsapp:resume']);
+  });
+
+  test('concurrent refresh calls share one request', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    let requests = 0;
+    globalThis.fetch = () => {
+      requests++;
+      return Promise.resolve(
+        jsonResponse(200, {
+          data: {
+            accessToken: fakeJwt(nowSeconds() + 3600),
+            refreshToken: 'refresh-2',
+          },
+        }),
+      );
+    };
+
+    const results = await Promise.all([service.refresh(), service.refresh()]);
+    assert.deepEqual(results, [RENEWAL.RENEWED, RENEWAL.RENEWED]);
+    assert.strictEqual(requests, 1);
+  });
+
+  test('refresh resolves rejected when the server rejects the refresh token', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    globalThis.fetch = () => Promise.resolve(jsonResponse(401, {}));
+
+    assert.strictEqual(await service.refresh(), RENEWAL.REJECTED);
+    assert.strictEqual(service.refreshToken, 'refresh-1');
+  });
+
+  test('refresh resolves failed on a 429, a 5xx or a network error', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    for (const status of [429, 502]) {
+      globalThis.fetch = () => Promise.resolve(jsonResponse(status, {}));
+      assert.strictEqual(await service.refresh(), RENEWAL.FAILED, `${status}`);
+    }
+    globalThis.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+    assert.strictEqual(await service.refresh(), RENEWAL.FAILED, 'offline');
+    assert.strictEqual(service.refreshToken, 'refresh-1');
+  });
+
+  test('refresh runs inside the cross-tab lock and adopts a pair the lock holder stored', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const session = this.owner.lookup('service:session');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    const lockNames = [];
+    let requests = 0;
+    globalThis.fetch = () => {
+      requests++;
+      return Promise.resolve(jsonResponse(401, {}));
+    };
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request(name, callback) {
+          lockNames.push(name);
+          // The other tab rotated and stored its pair while this tab waited for the lock.
+          session.storedPair = {
+            accessToken: newAccess,
+            refreshToken: 'refresh-2',
+          };
+          return Promise.resolve(callback());
+        },
+      },
+    });
+
+    try {
+      assert.strictEqual(await service.refresh(), RENEWAL.RENEWED);
+    } finally {
+      delete navigator.locks;
+    }
+    assert.deepEqual(lockNames, ['aala-token-refresh']);
+    assert.strictEqual(requests, 0, 'no request with the revoked token');
+    assert.strictEqual(service.token, newAccess);
+  });
+
+  test('refresh still runs when the browser has no Web Locks API', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    globalThis.fetch = () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          data: { accessToken: newAccess, refreshToken: 'refresh-2' },
+        }),
+      );
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: undefined,
+    });
+
+    try {
+      assert.strictEqual(await service.refresh(), RENEWAL.RENEWED);
+    } finally {
+      delete navigator.locks;
+    }
+    assert.strictEqual(service.token, newAccess);
+  });
+
+  test('a failed renewal that is not a 401 keeps the session and returns the original response', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    globalThis.fetch = (url) =>
+      Promise.resolve(
+        jsonResponse(url.endsWith('/auth/refresh') ? 503 : 401, {}),
+      );
+
+    const response = await service.authorizedFetch('/a');
+
+    assert.strictEqual(response.status, 401);
+    assert.strictEqual(service.refreshToken, 'refresh-1');
+    assert.deepEqual(this.calls, [], 'no logout, no revoke, no redirect');
+  });
+
+  test('a 401 renews once and retries the request with the new token', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    const authHeaders = [];
+    let refreshes = 0;
+    globalThis.fetch = (url, options) => {
+      if (url.endsWith('/auth/refresh')) {
+        refreshes++;
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: { accessToken: newAccess, refreshToken: 'refresh-2' },
+          }),
+        );
+      }
+      authHeaders.push(options.headers.Authorization);
+      const ok = options.headers.Authorization === `Bearer ${newAccess}`;
+      return Promise.resolve(jsonResponse(ok ? 200 : 401, {}));
+    };
+
+    const [first, second] = await Promise.all([
+      service.authorizedFetch('/a'),
+      service.authorizedFetch('/b'),
+    ]);
+
+    assert.strictEqual(first.status, 200);
+    assert.strictEqual(second.status, 200);
+    assert.strictEqual(refreshes, 1, 'concurrent 401s share one refresh');
+    assert.strictEqual(
+      authHeaders.filter((h) => h === `Bearer ${newAccess}`).length,
+      2,
+      'both requests were retried with the renewed token',
+    );
+  });
+
+  test('a 401 after a failed renew clears the session and redirects without waiting on the network', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    globalThis.fetch = () => Promise.resolve(jsonResponse(401, {}));
+
+    await assert.rejects(service.authorizedFetch('/a'), /Unauthorized/);
+    assert.deepEqual(this.calls, [
+      'socket:disconnect',
+      'whatsapp:disconnect',
+      'invalidate',
+      'transition:login',
+    ]);
+  });
+
+  test('restoreSession renews an expired access token before the shell renders', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    globalThis.fetch = () =>
+      Promise.resolve(
+        jsonResponse(200, {
+          data: { accessToken: newAccess, refreshToken: 'refresh-2' },
+        }),
+      );
+
+    assert.true(await service.restoreSession());
+    assert.strictEqual(service.token, newAccess);
+    assert.notOk(this.calls.includes('invalidate'));
+    assert.notStrictEqual(service._renewTimer, null, 'renewal scheduled');
+  });
+
+  test('restoreSession clears the session when the refresh token is expired or invalid', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    globalThis.fetch = () => Promise.resolve(jsonResponse(401, {}));
+
+    assert.false(await service.restoreSession());
+    assert.true(this.calls.includes('invalidate'));
+  });
+
+  test('restoreSession still clears the session when the renewal fails at boot for any reason', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    globalThis.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+
+    assert.false(await service.restoreSession());
+    assert.true(this.calls.includes('invalidate'));
+  });
+
+  test('refresh adopts a newer pair from another tab without a request', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const session = this.owner.lookup('service:session');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    session.storedPair = { accessToken: newAccess, refreshToken: 'refresh-2' };
+    let requests = 0;
+    globalThis.fetch = () => {
+      requests++;
+      return Promise.resolve(jsonResponse(401, {}));
+    };
+
+    assert.strictEqual(await service.refresh(), RENEWAL.RENEWED);
+    assert.strictEqual(requests, 0);
+    assert.strictEqual(service.token, newAccess);
+    assert.strictEqual(service.refreshToken, 'refresh-2');
+    assert.deepEqual(this.calls, ['socket:resume', 'whatsapp:resume']);
+  });
+
+  test('a rejected refresh adopts the pair another tab rotated instead of ending the session', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const session = this.owner.lookup('service:session');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    globalThis.fetch = () => {
+      // The other tab finished its rotation while ours was in flight.
+      session.storedPair = {
+        accessToken: newAccess,
+        refreshToken: 'refresh-2',
+      };
+      return Promise.resolve(jsonResponse(401, {}));
+    };
+
+    assert.strictEqual(await service.refresh(), RENEWAL.RENEWED);
+    assert.strictEqual(service.token, newAccess);
+    assert.notOk(this.calls.includes('invalidate'));
+  });
+
+  test('an impersonated session has no refresh token and ends at login when its access token expires', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const session = this.owner.lookup('service:session');
+    session.isImpersonating = true;
+    session.data = {
+      authenticated: {
+        accessToken: fakeJwt(nowSeconds() - 60),
+        refreshToken: null,
+      },
+    };
+    const urls = [];
+    globalThis.fetch = (url) => {
+      urls.push(url);
+      return Promise.resolve(jsonResponse(401, {}));
+    };
+
+    await assert.rejects(service.authorizedFetch('/a'), /Unauthorized/);
+    assert.notOk(
+      urls.some((url) => url.endsWith('/auth/refresh')),
+      'no refresh request',
+    );
+    assert.deepEqual(this.calls, [
+      'socket:disconnect',
+      'whatsapp:disconnect',
+      'invalidate',
+      'transition:login',
+    ]);
+  });
+
+  test('an impersonated session never schedules a renewal', function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const session = this.owner.lookup('service:session');
+    session.data = {
+      authenticated: {
+        accessToken: fakeJwt(nowSeconds() + 3600),
+        refreshToken: null,
+      },
+    };
+
+    service.scheduleRenewal();
+    assert.strictEqual(service._renewTimer, null);
+  });
+
+  test('another tab clearing the session logs this tab out locally and routes to login', async function (assert) {
+    this.owner.lookup('service:auth');
+    globalThis.fetch = () => {
+      assert.notOk(true, 'no server call');
+      return Promise.resolve(jsonResponse(200, {}));
+    };
+
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: SESSION_STORAGE_KEY, newValue: null }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.deepEqual(this.calls, [
+      'socket:disconnect',
+      'whatsapp:disconnect',
+      'invalidate:local',
+      'transition:login',
+    ]);
+  });
+
+  test('another tab writing a newer pair is adopted and the renewal rescheduled', function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const session = this.owner.lookup('service:session');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    session.storedPair = { accessToken: newAccess, refreshToken: 'refresh-2' };
+
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: SESSION_STORAGE_KEY, newValue: '{}' }),
+    );
+
+    assert.strictEqual(service.token, newAccess);
+    assert.strictEqual(service.refreshToken, 'refresh-2');
+    assert.notStrictEqual(service._renewTimer, null, 'renewal rescheduled');
+    assert.notOk(this.calls.includes('invalidate:local'));
+  });
+
+  test('storage events for other keys are ignored', function (assert) {
+    this.owner.lookup('service:auth');
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'aala-region', newValue: null }),
+    );
+    assert.deepEqual(this.calls, []);
+  });
+
+  test('restoreSession keeps a valid access token without a request', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const session = this.owner.lookup('service:session');
+    session.data = {
+      authenticated: {
+        accessToken: fakeJwt(nowSeconds() + 3600),
+        refreshToken: 'refresh-1',
+      },
+    };
+    let requests = 0;
+    globalThis.fetch = () => {
+      requests++;
+      return Promise.resolve(jsonResponse(200, {}));
+    };
+
+    assert.true(await service.restoreSession());
+    assert.strictEqual(requests, 0);
   });
 });

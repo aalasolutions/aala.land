@@ -1,6 +1,7 @@
 import { module, test } from 'qunit';
 import { setupTest } from 'land/tests/helpers';
 import Service from '@ember/service';
+import { SESSION_STORAGE_KEY } from 'land/services/session';
 
 class MockRegionService extends Service {
   initialize() {}
@@ -12,12 +13,12 @@ module('Unit | Service | session', function (hooks) {
 
   hooks.beforeEach(function () {
     this.owner.register('service:region', MockRegionService);
-    localStorage.removeItem('aala-session');
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem('aala-impersonator-session');
   });
 
   hooks.afterEach(function () {
-    localStorage.removeItem('aala-session');
+    localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem('aala-impersonator-session');
   });
 
@@ -39,7 +40,7 @@ module('Unit | Service | session', function (hooks) {
       },
       isAuthenticated: true,
     });
-    localStorage.setItem('aala-session', validSession);
+    localStorage.setItem(SESSION_STORAGE_KEY, validSession);
     localStorage.setItem(
       'aala-impersonator-session',
       JSON.stringify({
@@ -65,7 +66,7 @@ module('Unit | Service | session', function (hooks) {
       },
       isAuthenticated: true,
     });
-    localStorage.setItem('aala-session', originalSession);
+    localStorage.setItem(SESSION_STORAGE_KEY, originalSession);
 
     const service = this.owner.lookup('service:session');
 
@@ -178,7 +179,7 @@ module('Unit | Service | session', function (hooks) {
 
   test('invalidate clears both session slots', async function (assert) {
     const service = this.owner.lookup('service:session');
-    localStorage.setItem('aala-session', 'something');
+    localStorage.setItem(SESSION_STORAGE_KEY, 'something');
     localStorage.setItem('aala-impersonator-session', 'something-else');
 
     service.isAuthenticated = true;
@@ -186,8 +187,140 @@ module('Unit | Service | session', function (hooks) {
 
     await service.invalidate();
 
-    assert.strictEqual(localStorage.getItem('aala-session'), null);
+    assert.strictEqual(localStorage.getItem(SESSION_STORAGE_KEY), null);
     assert.strictEqual(localStorage.getItem('aala-impersonator-session'), null);
+  });
+
+  test('invalidate clears locally without waiting for the server logout call', async function (assert) {
+    const service = this.owner.lookup('service:session');
+    service.isAuthenticated = true;
+    service.data.authenticated.accessToken = 'expired-access';
+    service.data.authenticated.refreshToken = 'refresh-1';
+
+    const originalFetch = globalThis.fetch;
+    let logoutCalled = false;
+    let logoutOptions = null;
+    globalThis.fetch = (_url, options) => {
+      logoutCalled = true;
+      logoutOptions = options;
+      return new Promise(() => {});
+    };
+
+    try {
+      await service.invalidate();
+      assert.true(logoutCalled, 'server logout was requested');
+      assert.deepEqual(JSON.parse(logoutOptions.body), {
+        refreshToken: 'refresh-1',
+      });
+      assert.notOk(
+        logoutOptions.headers.Authorization,
+        'no access token is sent',
+      );
+      assert.false(service.isAuthenticated, 'local session cleared');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('invalidate with revoke false clears locally without a server call', async function (assert) {
+    const service = this.owner.lookup('service:session');
+    service.isAuthenticated = true;
+    service.data.authenticated.refreshToken = 'refresh-1';
+
+    const originalFetch = globalThis.fetch;
+    let logoutCalled = false;
+    globalThis.fetch = () => {
+      logoutCalled = true;
+      return Promise.resolve(new Response('{}'));
+    };
+
+    try {
+      await service.invalidate({ revoke: false });
+      assert.false(logoutCalled, 'no server logout');
+      assert.false(service.isAuthenticated, 'local session cleared');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('updateTokens replaces both tokens and keeps the bundle', function (assert) {
+    const service = this.owner.lookup('service:session');
+    service.establish({
+      user: { id: 'u1', companyId: 'c1', role: 'agent' },
+      accessToken: 'old-access',
+      refreshToken: 'old-refresh',
+      regions: [],
+      defaultRegionCode: 'r1',
+      companyName: 'Acme',
+    });
+
+    service.updateTokens({
+      accessToken: 'new-access',
+      refreshToken: 'new-refresh',
+    });
+
+    assert.strictEqual(service.data.authenticated.accessToken, 'new-access');
+    assert.strictEqual(service.data.authenticated.refreshToken, 'new-refresh');
+    assert.strictEqual(service.data.authenticated.companyName, 'Acme');
+    const stored = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY));
+    assert.strictEqual(stored.data.authenticated.refreshToken, 'new-refresh');
+  });
+
+  test('updateTokens leaves storage alone when another tab stored a different user there', function (assert) {
+    const service = this.owner.lookup('service:session');
+    service.establish({
+      user: { id: 'admin' },
+      accessToken: 'old-access',
+      refreshToken: 'old-refresh',
+    });
+    // Another tab started impersonating and wrote that user's session.
+    writeStoredPair({ id: 'impersonated' }, 'imp-access', null);
+
+    service.updateTokens({
+      accessToken: 'new-access',
+      refreshToken: 'new-refresh',
+    });
+
+    assert.strictEqual(service.data.authenticated.accessToken, 'new-access');
+    const stored = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY));
+    assert.strictEqual(stored.data.authenticated.user.id, 'impersonated');
+    assert.strictEqual(stored.data.authenticated.accessToken, 'imp-access');
+  });
+
+  test('adoptStoredTokens takes a newer pair another tab stored for the same user', function (assert) {
+    const service = this.owner.lookup('service:session');
+    service.establish({
+      user: { id: 'u1' },
+      accessToken: fakeJwt(1000),
+      refreshToken: 'refresh-1',
+    });
+    const newer = fakeJwt(2000);
+    writeStoredPair({ id: 'u1' }, newer, 'refresh-2');
+
+    assert.true(service.adoptStoredTokens());
+    assert.strictEqual(service.data.authenticated.accessToken, newer);
+    assert.strictEqual(service.data.authenticated.refreshToken, 'refresh-2');
+  });
+
+  test('adoptStoredTokens ignores an older pair, the same pair or another user', function (assert) {
+    const service = this.owner.lookup('service:session');
+    const current = fakeJwt(2000);
+    service.establish({
+      user: { id: 'u1' },
+      accessToken: current,
+      refreshToken: 'refresh-2',
+    });
+
+    assert.false(service.adoptStoredTokens(), 'same pair');
+
+    writeStoredPair({ id: 'u1' }, fakeJwt(1000), 'refresh-1');
+    assert.false(service.adoptStoredTokens(), 'older pair');
+
+    writeStoredPair({ id: 'u2' }, fakeJwt(3000), 'refresh-other');
+    assert.false(service.adoptStoredTokens(), 'another user');
+
+    assert.strictEqual(service.data.authenticated.accessToken, current);
+    assert.strictEqual(service.data.authenticated.refreshToken, 'refresh-2');
   });
 
   test('needsOnboarding is true for a company with no name or no default region', function (assert) {
@@ -261,3 +394,22 @@ module('Unit | Service | session', function (hooks) {
     assert.false(service.needsOnboarding);
   });
 });
+
+function fakeJwt(expSeconds) {
+  const encode = (value) =>
+    btoa(JSON.stringify(value))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  return `${encode({ alg: 'HS256' })}.${encode({ exp: expSeconds })}.sig`;
+}
+
+function writeStoredPair(user, accessToken, refreshToken) {
+  localStorage.setItem(
+    SESSION_STORAGE_KEY,
+    JSON.stringify({
+      data: { authenticated: { user, accessToken, refreshToken } },
+      isAuthenticated: true,
+    }),
+  );
+}

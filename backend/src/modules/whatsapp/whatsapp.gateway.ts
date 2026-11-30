@@ -13,6 +13,7 @@ import { Namespace, Server, Socket } from 'socket.io';
 import { Logger, UseFilters, ValidationPipe } from '@nestjs/common';
 import { WsAckExceptionFilter } from '@shared/filters/ws-ack-exception.filter';
 import { JwtService } from '@nestjs/jwt';
+import { verifyAccessToken } from '@modules/auth/token-type';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { errorMessage } from '@shared/utils/error.util';
@@ -79,10 +80,10 @@ export class WhatsappGateway
       if (typeof token !== 'string' || !token.trim()) {
         throw new Error('Missing socket auth token');
       }
-      const payload = await this.jwtService.verifyAsync<{
+      const payload = await verifyAccessToken<{
         sub: string;
         exp?: number;
-      }>(token);
+      }>(this.jwtService, token);
 
       const user = await this.usersRepo.findOne({
         where: { id: payload.sub },

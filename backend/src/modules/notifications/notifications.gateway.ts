@@ -7,6 +7,7 @@ import {
 import { Server, Socket } from 'socket.io';
 import { Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { verifyAccessToken } from '@modules/auth/token-type';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { errorMessage } from '@shared/utils/error.util';
@@ -45,11 +46,11 @@ export class NotificationsGateway
   private async authenticate(client: Socket): Promise<Error | undefined> {
     try {
       const token = this.getSocketToken(client);
-      const payload = await this.jwtService.verifyAsync<{
+      const payload = await verifyAccessToken<{
         sub: string;
         companyId: string;
         exp?: number;
-      }>(token);
+      }>(this.jwtService, token);
       const user = await this.usersRepository.findOne({
         where: {
           id: payload.sub,
