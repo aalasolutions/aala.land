@@ -703,7 +703,7 @@ describe('WhatsApp AI property search against a real database', () => {
       ]);
       return s.search({
         city: ['Dubai'],
-        budgetText: '12k',
+        maxPrice: 12000,
         budgetCurrency: 'AED',
         type: 'RENT',
       });
@@ -968,7 +968,7 @@ describe('WhatsApp AI property search against a real database', () => {
     ]);
   });
 
-  it('reads the budget the customer wrote, in words and any script, with no period question', async () => {
+  it('searches the budget the model sends as numbers, with no period question', async () => {
     const [sharjah, sawa, lakh70, yearly] = await seeded(
       dataSource,
       async (m) => {
@@ -977,19 +977,23 @@ describe('WhatsApp AI property search against a real database', () => {
           await s.run({
             city: ['Sharjah'],
             bedrooms: 1,
-            budgetText: 'under 4000 AED a month',
+            maxPrice: 4000,
+            budgetCurrency: 'AED',
+            budgetPeriod: 'month',
           }),
           await s.run({
             city: ['Lahore'],
             type: 'RENT',
-            budgetText: 'بجٹ سوا لاکھ تک ماہانہ',
+            maxPrice: 125000,
+            budgetPeriod: 'month',
           }),
           await s.run({
             city: ['Lahore'],
             type: 'RENT',
-            budgetText: '1 lakh 70 tak mahana',
+            maxPrice: 170000,
+            budgetPeriod: 'month',
           }),
-          await s.run({ city: ['Dubai'], type: 'RENT', budgetText: '120k' }),
+          await s.run({ city: ['Dubai'], type: 'RENT', maxPrice: 120000 }),
         ];
       },
     );

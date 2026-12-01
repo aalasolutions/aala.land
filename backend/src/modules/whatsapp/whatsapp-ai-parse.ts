@@ -159,17 +159,21 @@ function groupedAmount(words: string[]): {
   return { amount: round2(total), unknownCurrency };
 }
 
-// Reads "8,000", "8k", "1.5 lakh", "2 crore", "saadhe 5 crore", "dedh lakh", "sawa lakh", "1 lakh 70", "1 arab", "50 hazar", "Rs.50,000", "AED 8000" and Arabic, Urdu or Persian digits.
-export function parseAmount(value: unknown): {
+const LONE_DOT_GROUP = /(?<![\d.,])\d{1,3}\.\d{3}(?![.,]?\d)/g;
+
+// A lone "450.500" is 450,500 in some locales and 450.5 in three-decimal currencies; this reads it as thousands.
+const loneDotAsThousands = (text: string): string =>
+  text.replace(LONE_DOT_GROUP, (m) => m.replace('.', ''));
+
+const normalizedText = (text: string): string =>
+  normalizeDigits(text.normalize('NFKC'));
+
+function readAmount(normalized: string): {
   amount?: number;
   currency?: string;
   unknownCurrency?: string;
 } {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? { amount: value } : {};
-  }
-  if (typeof value !== 'string') return {};
-  const text = normalizeDigits(value.normalize('NFKC'))
+  const text = normalized
     .toLowerCase()
     .replace(/[٬,]/g, '')
     .replace(/٫/g, '.')
@@ -200,6 +204,27 @@ export function parseAmount(value: unknown): {
     currency,
     unknownCurrency: read.unknownCurrency ?? unknownCurrency,
   };
+}
+
+// Reads "8,000", "8k", "1.5 lakh", "2 crore", "saadhe 5 crore", "dedh lakh", "sawa lakh", "1 lakh 70", "1 arab", "50 hazar", "Rs.50,000", "AED 8000" and Arabic, Urdu or Persian digits; a lone "450.500" stays unread, since it is 450.5 or 450,500 by locale.
+export function parseAmount(value: unknown): {
+  amount?: number;
+  currency?: string;
+  unknownCurrency?: string;
+} {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? { amount: value } : {};
+  }
+  if (typeof value !== 'string') return {};
+  const text = normalizedText(value);
+  const read = readAmount(text);
+  if (
+    read.amount !== undefined &&
+    readAmount(loneDotAsThousands(text)).amount !== read.amount
+  ) {
+    return { currency: read.currency, unknownCurrency: read.unknownCurrency };
+  }
+  return read;
 }
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -398,95 +423,6 @@ const numberWord = (word: string): string =>
     ? String(NUMBER_WORDS[word])
     : word;
 
-export type BudgetPeriod = 'month' | 'year';
-
-export interface ParsedBudget {
-  minPrice?: number;
-  maxPrice?: number;
-  currency?: string;
-  unknownCurrency?: string;
-  period?: BudgetPeriod;
-}
-
-const MONTH_WORDS = new Set([
-  'month',
-  'months',
-  'monthly',
-  'pm',
-  'mo',
-  'mahana',
-  'mahina',
-  'mahine',
-  'maheena',
-  'ماہانہ',
-  'مہینہ',
-  'مہینے',
-  'شهري',
-  'شهريا',
-  'شهريًا',
-  'شهرياً',
-  'الشهر',
-  'شهر',
-  'بالشهر',
-]);
-
-const YEAR_WORDS = new Set([
-  'year',
-  'years',
-  'yearly',
-  'annual',
-  'annually',
-  'annum',
-  'pa',
-  'yr',
-  'saal',
-  'salana',
-  'saalana',
-  'سال',
-  'سالانہ',
-  'سنوي',
-  'سنويا',
-  'سنويًا',
-  'سنوياً',
-  'سنة',
-  'السنة',
-  'بالسنة',
-]);
-
-export const AT_LEAST_WORDS =
-  /\b(at least|atleast|min|minimum|kam az kam)\b|کم از کم|على الأقل/iu;
-
-const MIN_WORDS =
-  /\b(above|over|more than|from|starting|zyada|ziada)\b|سے زیادہ|أكثر|اكثر|فوق/u;
-
-// Tokens the way parseAmount reads them: Western digits, no thousands separators, numbers apart from words and WhatsApp emphasis marks.
-function amountTokens(text: string): string[] {
-  return normalizeDigits(text.normalize('NFKC'))
-    .toLowerCase()
-    .replace(/(\d)[٬,](?=\d)/g, '$1')
-    .replace(/٫/g, '.')
-    .replace(/([$€£₹])/g, ' $1 ')
-    .replace(/([^\d\s.])\.?(?=\d)/gu, '$1 ')
-    .replace(/(\d)(?=[^\d\s.])/gu, '$1 ')
-    .split(/[\s/،؛;:()*_~]+/u)
-    .map((t) => t.replace(/^[.!?؟]+|[.!?؟]+$/g, ''))
-    .filter(Boolean);
-}
-
-const amountStart = (token: string) =>
-  /^\d/.test(token) ||
-  numberWord(token) !== token ||
-  FRACTION_WORDS.some(([re]) => re.test(token)) ||
-  FRACTION_STEPS.some(([re]) => re.test(token));
-
-interface FoundAmount {
-  amount: number;
-  multiplier?: number;
-  bare: boolean;
-  currency: boolean;
-  words: string[];
-}
-
 const FOREIGN_CODES = new Set([
   'eur',
   'gbp',
@@ -495,86 +431,6 @@ const FOREIGN_CODES = new Set([
   ...Object.keys(FOREIGN_SYMBOLS),
 ]);
 
-const isCurrencyToken = (token: string | undefined): boolean =>
-  !!token && (!!parseCurrency(token) || FOREIGN_CODES.has(token));
-
-// Every amount in free text, longest reading first: "budget dedh lakh to 2 lakh a month" gives 150,000 and 200,000.
-function findAmounts(tokens: string[]): FoundAmount[] {
-  const found: FoundAmount[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    if (!amountStart(tokens[i])) continue;
-    for (let j = Math.min(tokens.length, i + 6); j > i; j--) {
-      const span = tokens.slice(i, j);
-      const read = parseAmount(span.join(' '));
-      if (read.amount === undefined || !Number.isFinite(read.amount)) continue;
-      const multiplier = span
-        .map((t) => multiplierOf(t))
-        .find((m) => m !== undefined);
-      found.push({
-        amount: read.amount,
-        multiplier,
-        bare: span.length === 1 && isNumeric(span[0]),
-        currency:
-          span.some(isCurrencyToken) ||
-          isCurrencyToken(tokens[i - 1]) ||
-          isCurrencyToken(tokens[j]),
-        words: span,
-      });
-      i = j - 1;
-      break;
-    }
-  }
-  return found;
-}
-
-// The customer's own budget wording as numbers; a range takes the larger side's multiplier ("1-2 lakh").
-export function parseBudgetText(value: unknown): ParsedBudget {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? { maxPrice: value } : {};
-  }
-  if (typeof value !== 'string' || !value.trim()) return {};
-  const tokens = amountTokens(value);
-  const out: ParsedBudget = {};
-  for (const token of tokens) {
-    const currency = parseCurrency(token);
-    if (currency) out.currency ??= currency;
-    else if (Object.prototype.hasOwnProperty.call(FOREIGN_SYMBOLS, token)) {
-      out.unknownCurrency ??= FOREIGN_SYMBOLS[token];
-    }
-    if (MONTH_WORDS.has(token)) out.period ??= 'month';
-    if (YEAR_WORDS.has(token)) out.period ??= 'year';
-  }
-  const all = findAmounts(tokens);
-  const [first, second] = all;
-  if (first && second && first.bare && second.multiplier) {
-    first.amount = round2(first.amount * second.multiplier);
-    first.bare = false;
-  }
-  const kept = all.filter((a) => !a.bare || a.amount >= 100).slice(0, 2);
-  if (kept.length >= 2) {
-    out.minPrice = Math.min(kept[0].amount, kept[1].amount);
-    out.maxPrice = Math.max(kept[0].amount, kept[1].amount);
-  } else if (kept.length === 1) {
-    if (MIN_WORDS.test(value.toLowerCase()) || AT_LEAST_WORDS.test(value))
-      out.minPrice = kept[0].amount;
-    else out.maxPrice = kept[0].amount;
-  }
-  return out;
-}
-
-// Amounts written with a multiplier, a currency or four or more digits, for figures written in words in a staff line.
-export function amountsIn(text: string): number[] {
-  return findAmounts(amountTokens(text))
-    .filter((a) => a.multiplier !== undefined || a.amount >= 1000)
-    .map((a) => a.amount);
-}
-
-// Money in a text: an amount next to a currency or with a multiplier ("AED 95,000", "80k", "1.5 lakh").
-export function moneyAmounts(text: string): number[] {
-  return findAmounts(amountTokens(text))
-    .filter(
-      (a) =>
-        a.currency || (a.multiplier !== undefined && !a.words.includes('m')),
-    )
-    .map((a) => a.amount);
-}
+// A currency code, name or symbol, in any case: "AED", "dirham", "Rs", "$", "€".
+export const isCurrencyToken = (token: string | undefined): boolean =>
+  !!token && (!!parseCurrency(token) || FOREIGN_CODES.has(token.toLowerCase()));

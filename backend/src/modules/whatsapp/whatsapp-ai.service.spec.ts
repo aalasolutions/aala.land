@@ -9,12 +9,10 @@ import {
   fixedLanguage,
   keywordRead,
   parseTurnRead,
-  shownListings,
   withoutInventedTokens,
 } from './whatsapp-ai.service';
 import { WhatsappSendError } from './whatsapp-cloud-api.service';
 import { AiService } from '../ai/ai.service';
-import { staffPrices, withdrawnUnits } from './whatsapp-ai-guards';
 import {
   DIRECT_CONTACT_RESPONSE,
   MARKER_TOKEN,
@@ -2836,7 +2834,7 @@ describe('WhatsappAiService', () => {
         { role: 'assistant', content: 'yes, three of them' },
         {
           role: 'assistant',
-          content: `${STAFF_LINE_PREFIX}\n[sent 2023-11-14] call me at 5`,
+          content: `${STAFF_LINE_PREFIX}\ncall me at 5`,
         },
         { role: 'user', content: 'what price' },
       ]);
@@ -4294,6 +4292,7 @@ describe('WhatsappAiService unmetered turns with a trace', () => {
       heldComplaint: 'wa:ai:heldcomplaint:user-1:harness-a',
       requirements: 'wa:ai:reqs:user-1:harness-a',
       shown: 'wa:ai:shown:user-1:harness-a',
+      language: 'wa:ai:lang:user-1:harness-a',
       dispatched: ['wa:ai:dispatched:user-1:m1'],
     });
   });
@@ -5375,15 +5374,12 @@ describe('WhatsappAiService labels, fixed lines and cards', () => {
       expect(sent).toEqual([OPT_CONFIRMATIONS.en.optOut]);
     });
 
-    it('gives an Urdu-script staff line the staff note in the prompt', async () => {
+    it('gives a staff line the staff guidance in the prompt and keeps the line only in the history', async () => {
+      const staffLine = `${STAFF_LINE_PREFIX}\nمکان 42 کرائے پر چلا گیا ہے، 1806 ab 75 hazaar`;
       redis.store.set(
         'wa:ai:hist:user-1:chat-u',
         JSON.stringify([
-          {
-            role: 'assistant',
-            content: `${STAFF_LINE_PREFIX}\nمکان 42 کرائے پر چلا گیا ہے`,
-            at: Date.now() - 60_000,
-          },
+          { role: 'assistant', content: staffLine, at: Date.now() - 60_000 },
         ]),
       );
       route(read(['new_property_request']), [
@@ -5392,12 +5388,70 @@ describe('WhatsappAiService labels, fixed lines and cards', () => {
 
       await turn('which houses are available?', 'chat-u');
 
-      const system = generationBodies[0].messages[0].content as string;
-      expect(system).toContain('[STAFF MESSAGES');
-      expect(system).toContain(
+      const [system, ...history] = generationBodies[0].messages;
+      expect(system.content).toContain('[STAFF MESSAGES');
+      expect(system.content).toContain(
         'a unit they call rented, sold or unavailable is never offered',
       );
-      expect(system).toContain('- "مکان 42 کرائے پر چلا گیا ہے"');
+      expect(system.content).not.toContain('مکان 42');
+      expect(system.content).not.toContain('75 hazaar');
+      expect(system.content).not.toContain('75,000');
+      expect(history.map((m: any) => m.content)).toContain(staffLine);
+    });
+
+    it('leaves the staff guidance out when the chat holds no staff line', async () => {
+      route(read(['new_property_request']), [
+        mockTextResponse('Here are the houses still available.'),
+      ]);
+
+      await turn('which houses are available?', 'chat-n');
+
+      expect(generationBodies[0].messages[0].content).not.toContain(
+        '[STAFF MESSAGES',
+      );
+    });
+
+    it('drops bedrooms from a unit lookup, even when the customer names them', async () => {
+      redis.store.set(
+        'wa:ai:reqs:user-1:chat-k',
+        JSON.stringify({ bedrooms: 3, searchedAt: Date.now() - 60_000 }),
+      );
+      repo.searchProperties.mockResolvedValue({
+        units: [listing('402')],
+        total: 1,
+        offset: 0,
+      });
+      route(read(['new_property_request']), [
+        mockToolCallResponse(
+          'c1',
+          'search_properties',
+          '{"unit":"402","bedrooms":2}',
+        ),
+        mockTextResponse('Here is unit 402.'),
+      ]);
+
+      await turn('is unit 402 a 2 bed?', 'chat-k');
+
+      const filter = repo.searchProperties.mock.calls[0][2];
+      expect(filter.minBedrooms).toBeUndefined();
+      expect(filter.maxBedrooms).toBeUndefined();
+    });
+
+    it('carries the last search bedrooms into a search that names none', async () => {
+      redis.store.set(
+        'wa:ai:reqs:user-1:chat-k',
+        JSON.stringify({ bedrooms: 3, searchedAt: Date.now() - 60_000 }),
+      );
+      route(read(['new_property_request']), [
+        mockToolCallResponse('c1', 'search_properties', '{"place":"Marina"}'),
+        mockTextResponse('Here are some in the marina.'),
+      ]);
+
+      await turn('any in the marina?', 'chat-k');
+
+      expect(repo.searchProperties.mock.calls[0][2]).toMatchObject({
+        minBedrooms: 3,
+      });
     });
 
     it('classifies a 600-character message whole and opts out on the stop inside it', async () => {
@@ -5504,6 +5558,45 @@ describe('WhatsappAiService labels, fixed lines and cards', () => {
   });
 
   describe('gates', () => {
+    it('keeps the last classified language for fixed lines when the classifier cannot read a turn', async () => {
+      route(read(['neither'], { lang: 'ur-Latn' }), [
+        mockTextResponse('Ji, bataiye.'),
+      ]);
+      await turn('salam, flat chahiye');
+      expect(redis.store.get('wa:ai:lang:user-1:chat-l')).toBe('"ur-Latn"');
+
+      route('no json here', [mockTextResponse('Ji.')]);
+      const { trace } = await turn('acha theek');
+
+      expect(trace.read).toMatchObject({ via: 'malformed', lang: 'ur-Latn' });
+      expect(trace.language).toBe('ur-Latn');
+    });
+
+    it('keeps the stop word language over the stored one when the classifier is down', async () => {
+      route(read(['neither'], { lang: 'en' }), [mockTextResponse('Sure.')]);
+      await turn('hi, looking for a flat', 'chat-sw');
+
+      route('no json here', [mockTextResponse('never sent')]);
+      const { trace } = await turn('salaam\nبند کرو', 'chat-sw');
+
+      expect(trace.read).toMatchObject({
+        via: 'malformed',
+        wantsStop: true,
+        lang: 'ur',
+      });
+    });
+
+    it('answers a German chat in English with the note when the classifier is down', async () => {
+      route(read(['neither'], { lang: 'de' }), [mockTextResponse('Gern.')]);
+      await turn('Hallo, ich suche eine Wohnung', 'chat-de');
+
+      route('no json here', [mockTextResponse('Ja.')]);
+      const { trace } = await turn('2 Zimmer oder mehr', 'chat-de');
+
+      expect(trace.read).toMatchObject({ via: 'malformed', lang: 'de' });
+      expect(trace.language).toBe('en');
+    });
+
     it('answers normally on a malformed read', async () => {
       route('no json here', [mockTextResponse('Please call the building.')]);
 
@@ -5966,34 +6059,6 @@ describe('WhatsappAiService labels, fixed lines and cards', () => {
       expect(trace.photos).toBe(0);
     });
 
-    it('sends no photos of a unit found this turn whose card was not delivered', async () => {
-      repo.searchProperties
-        .mockResolvedValueOnce({ units: [listing('402')], total: 1, offset: 0 })
-        .mockResolvedValueOnce({
-          units: [{ ...listing('403'), bedrooms: 3 }],
-          total: 1,
-          offset: 0,
-        });
-      route(read(['new_property_request']), [
-        mockToolCallResponse('s1', 'search_properties', '{"unit":"402"}'),
-        mockToolCallResponse('p1', 'send_property_photos', '{"unit":"402"}'),
-        mockToolCallResponse('s2', 'search_properties', '{"bedrooms":3}'),
-        mockTextResponse('Here is a 3 bed.'),
-      ]);
-
-      const { sent, trace } = await photoTurn('3 bed with photos please');
-
-      expect(photoLinks).toHaveBeenCalledTimes(1);
-      expect(sent).toHaveLength(1);
-      expect(sent[0].text).toContain('unit 403');
-      expect(sent[0].text).not.toContain('unit 402');
-      expect(trace.photos).toBeUndefined();
-      const history = await service.getHistoryFor('user-1', 'chat-p');
-      expect(history.find((m) => m.tool_call_id === 'p1')?.content).toBe(
-        PHOTOS_FAILED_RESULT,
-      );
-    });
-
     it.each<[string, Record<string, Date>]>([
       ['an opt-out', { optedOutAt: new Date() }],
       ['an escalation', { escalatedAt: new Date() }],
@@ -6185,7 +6250,34 @@ describe('WhatsappAiService labels, fixed lines and cards', () => {
       expect(sent[0]).not.toContain('1. Marina Gate 7');
     });
 
-    it('sends no card for a unit a staff line says is rented, in any script', async () => {
+    it('shows every bedroom count the search returns for a floor in any language', async () => {
+      repo.searchProperties.mockResolvedValue({
+        units: [listing('402'), { ...listing('403'), bedrooms: 3 }],
+        total: 2,
+        offset: 0,
+      });
+      route(read(['new_property_request'], { lang: 'de' }), [
+        mockToolCallResponse(
+          'c1',
+          'search_properties',
+          '{"bedrooms":2,"minBedrooms":2}',
+        ),
+        mockTextResponse('Hier sind zwei Wohnungen.'),
+      ]);
+
+      const { sent } = await turn('2 br oder mehr', 'chat-b');
+
+      expect(repo.searchProperties.mock.calls[0][2]).toMatchObject({
+        minBedrooms: 2,
+      });
+      expect(
+        repo.searchProperties.mock.calls[0][2].maxBedrooms,
+      ).toBeUndefined();
+      expect(sent[0]).toContain('unit 402');
+      expect(sent[0]).toContain('unit 403');
+    });
+
+    it('passes a staff line to the model as written and never parses it for availability', async () => {
       redis.store.set(
         'wa:ai:hist:user-1:chat-r',
         JSON.stringify([
@@ -6208,11 +6300,169 @@ describe('WhatsappAiService labels, fixed lines and cards', () => {
 
       const { sent } = await turn('House 42 available?', 'chat-r');
 
-      expect(generationBodies[0].messages[0].content).toContain(
-        'Staff said these units are no longer available: 42.',
+      const [{ content: system }, ...history] = generationBodies[0].messages;
+      expect(history.map((m: any) => m.content)).toContain(
+        `${STAFF_LINE_PREFIX}\nمکان 42 کرائے پر چلا گیا ہے`,
       );
-      expect(sent[0]).not.toContain('unit House 42');
-      expect(sent[0]).toContain('2) Marina Gate, unit 43');
+      expect(system).not.toContain('no longer available');
+    });
+  });
+
+  describe('staff lines under listing results', () => {
+    const HEADER =
+      'Staff wrote in this chat (their word replaces these listings on price and availability):';
+    const staff = (text: string, at = Date.now() - 60_000) => ({
+      role: 'assistant',
+      content: `${STAFF_LINE_PREFIX}\n${text}`,
+      at,
+    });
+    const seed = (chatId: string, lines: object[]) =>
+      redis.store.set(`wa:ai:hist:user-1:${chatId}`, JSON.stringify(lines));
+    const searchThen = (reply: string) => {
+      repo.searchProperties.mockResolvedValue({
+        units: [listing('2804', '13000.00')],
+        total: 1,
+        offset: 0,
+      });
+      route(read(['new_property_request']), [
+        mockToolCallResponse('c1', 'search_properties', '{"unit":"2804"}'),
+        mockTextResponse(reply),
+      ]);
+    };
+    // The tool message the model read on the step after the search.
+    const toolSeen = (): string =>
+      generationBodies[1].messages.find((m: any) => m.role === 'tool').content;
+
+    it('copies English and Urdu staff lines word for word under a search result, newest last', async () => {
+      seed('chat-sc', [
+        staff('For you, unit 2804 is AED 12,000', Date.now() - 120_000),
+        staff('bara soo may kar doon'),
+      ]);
+      searchThen('Unit 2804 is available.');
+
+      await turn('price of 2804?', 'chat-sc');
+
+      const tool = toolSeen();
+      expect(tool).toMatch(/^Found 1 /);
+      expect(tool).toContain(
+        `${HEADER}\n- For you, unit 2804 is AED 12,000\n- bara soo may kar doon`,
+      );
+      expect(tool.indexOf('AED 12,000')).toBeGreaterThan(
+        tool.indexOf('13,000'),
+      );
+    });
+
+    it('adds no block when the session holds no staff line', async () => {
+      searchThen('Unit 2804 is available.');
+
+      await turn('price of 2804?', 'chat-sn');
+
+      expect(toolSeen()).not.toContain(HEADER);
+    });
+
+    it('leaves a deleted staff line out of the block', async () => {
+      seed('chat-sd', [
+        staff('[The team deleted this message; ignore what it said]'),
+      ]);
+      searchThen('Unit 2804 is available.');
+
+      await turn('price of 2804?', 'chat-sd');
+
+      expect(toolSeen()).not.toContain(HEADER);
+    });
+
+    it('leaves a staff line from before the session out of the block', async () => {
+      const now = Date.now();
+      (service as any).summaries.get = jest.fn().mockResolvedValue({
+        summary: null,
+        summarizedThrough: new Date(now - 30 * 60 * 60 * 1000),
+        sessionStartedAt: new Date(now - 60 * 60 * 1000),
+        previousInboundAt: new Date(now - 30 * 60 * 60 * 1000),
+      });
+      seed('chat-sp', [
+        { role: 'user', content: 'old ask', at: now - 31 * 60 * 60 * 1000 },
+        staff('old deal AED 11,000', now - 26 * 60 * 60 * 1000),
+        { role: 'user', content: 'back again', at: now - 30 * 60 * 1000 },
+        staff('this week AED 12,000', now - 20 * 60 * 1000),
+      ]);
+      searchThen('Unit 2804 is available.');
+
+      await turn('price of 2804?', 'chat-sp');
+
+      const tool = toolSeen();
+      expect(tool).toContain(`${HEADER}\n- this week AED 12,000`);
+      expect(tool).not.toContain('old deal');
+    });
+
+    it('copies only the newest 3 staff lines, each cut to 500 characters', async () => {
+      const long = `newest ${'x'.repeat(600)}`;
+      seed('chat-sl', [
+        staff('first line', Date.now() - 240_000),
+        staff('second line', Date.now() - 180_000),
+        staff('third line', Date.now() - 120_000),
+        staff(long),
+      ]);
+      searchThen('Unit 2804 is available.');
+
+      await turn('price of 2804?', 'chat-sl');
+
+      const block = toolSeen().slice(toolSeen().indexOf(HEADER));
+      expect(block).toBe(
+        [
+          HEADER,
+          '- second line',
+          '- third line',
+          `- ${long.slice(0, 500)}`,
+        ].join('\n'),
+      );
+    });
+
+    it('skips captionless media lines so a text offer stays in the block', async () => {
+      seed('chat-sm', [
+        staff('For you, unit 2804 is AED 12,000', Date.now() - 300_000),
+        staff('[sent a photo]', Date.now() - 240_000),
+        staff('[sent a photo]', Date.now() - 180_000),
+        staff('[sent a photo]\nthe living room', Date.now() - 120_000),
+        staff('[sent a photo]'),
+      ]);
+      searchThen('Unit 2804 is available.');
+
+      await turn('price of 2804?', 'chat-sm');
+
+      const block = toolSeen().slice(toolSeen().indexOf(HEADER));
+      expect(block).toBe(
+        [
+          HEADER,
+          '- For you, unit 2804 is AED 12,000',
+          '- [sent a photo]\nthe living room',
+        ].join('\n'),
+      );
+    });
+
+    it('keeps the block out of stored history, the cards and the grounding sources', async () => {
+      seed('chat-sg', [staff('For you, unit 2804 is AED 12,000')]);
+      repo.searchProperties.mockResolvedValue({
+        units: [listing('2804', '13000.00')],
+        total: 1,
+        offset: 0,
+      });
+      route(read(['new_property_request']), [
+        mockToolCallResponse('c1', 'search_properties', '{"unit":"2804"}'),
+        mockTextResponse('Unit 2804 is AED 11,500 a month.'),
+        mockTextResponse('Unit 2804 is AED 12,000 a month.'),
+      ]);
+
+      const { sent, trace } = await turn('price of 2804?', 'chat-sg');
+
+      expect(trace.blocked?.map((b) => b.check)).toEqual(['grounding']);
+      expect(trace.toolCalls[0].result).not.toContain(HEADER);
+      expect(sent[0]).toContain('Unit 2804 is AED 12,000 a month.');
+      expect(sent[0]).toContain('13,000');
+      expect(sent[0]).not.toContain(HEADER);
+      const stored = await service.getHistoryFor('user-1', 'chat-sg');
+      expect(
+        stored.filter((m: any) => m.role === 'tool').map((m: any) => m.content),
+      ).not.toContainEqual(expect.stringContaining(HEADER));
     });
   });
 });
@@ -6380,7 +6630,9 @@ describe('turn read helpers', () => {
       cardSentences(
         'Here are Dubai homes.\n\nWould you like to narrow it by budget, bedrooms, or rent vs. sale?',
       ).after,
-    ).toBe('Would you like to narrow it by budget, bedrooms, or rent vs. sale?');
+    ).toBe(
+      'Would you like to narrow it by budget, bedrooms, or rent vs. sale?',
+    );
     expect(
       cardSentences('Options, e.g. Marina homes, are below. Enjoy.\n\nMore?')
         .intro,
@@ -6400,77 +6652,6 @@ describe('turn read helpers', () => {
         'Here you go.\n\nThese suit a family. Would you like photos of any of these homes?',
       ).after,
     ).toBe('Would you like photos of any of these homes?');
-  });
-
-  it('reads the unit numbers a staff line withdraws', () => {
-    expect(
-      withdrawnUnits([
-        'مکان 42 کرائے پر چلا گیا ہے',
-        '1806 rented at 95k',
-        'price for 2804 now 12,000 AED',
-        'House 214 sold',
-      ]).map((n) => n.unit),
-    ).toEqual(['42', '1806', '214']);
-  });
-
-  it('withdraws only the unit a staff line names, never a viewing or a date', () => {
-    expect(
-      withdrawnUnits([
-        'Viewing booked for unit 2307 tomorrow at 5',
-        'Unit 1204 rented on 2 Dec',
-        'House 42 rented to a family, 3 bed House 17 still for sale',
-      ]).map((n) => n.unit),
-    ).toEqual(['1204', '42']);
-  });
-
-  it('reads a staff price for one unit, in digits or Urdu words', () => {
-    expect(staffPrices(['1806 is 11,000 now'])).toEqual([
-      { unit: '1806', places: [], price: 11000 },
-    ]);
-    expect(staffPrices(['یونٹ 2307 کا کرایہ اب چودہ ہزار درہم ہے'])).toEqual([
-      { unit: '2307', places: [], price: 14000 },
-    ]);
-    expect(staffPrices(['Fatima here, viewing of 1806 at 5'])).toEqual([]);
-  });
-
-  it('shows cards at the staff price and the asked bedroom count', () => {
-    const unit = (unitNumber: string, bedrooms: number, price: number) =>
-      ({ unit: { unitNumber, bedrooms, price } }) as any;
-    const shown = shownListings(
-      [unit('1806', 1, 12000), unit('2307', 2, 15000), unit('312', 1, 9000)],
-      {
-        withdrawn: [{ unit: '312', places: [] }],
-        prices: [{ unit: '1806', places: [], price: 11000 }],
-      },
-      '1 bed in Marina',
-    );
-    expect(shown.map((l) => [l.unit.unitNumber, l.unit.price])).toEqual([
-      ['1806', 11000],
-    ]);
-  });
-
-  it('binds a staff price to the city it names and keeps cards when no listing has the asked bedrooms', () => {
-    const unit = (unitNumber: string, city: string, price: number) =>
-      ({
-        unit: {
-          unitNumber,
-          bedrooms: 3,
-          price,
-          asset: {
-            name: 'Tower',
-            locality: { name: 'Area', city: { name: city } },
-          },
-        },
-      }) as any;
-    const shown = shownListings(
-      [unit('905', 'Sharjah', 30000), unit('905', 'Islamabad', 25000000)],
-      {
-        withdrawn: [],
-        prices: [{ unit: '905', places: ['islamabad'], price: 20000000 }],
-      },
-      '2 bed',
-    );
-    expect(shown.map((l) => l.unit.price)).toEqual([30000, 20000000]);
   });
 
   it('strips bracketed tokens the model invents', () => {
@@ -6979,9 +7160,10 @@ describe('WhatsappAiService sessions and summaries', () => {
     expect(request[0].content).toContain('\nvilla to rent');
     expect(request[0].content).not.toMatch(/written|outdated/);
     const lines = request.slice(1).map((m: any) => m.content);
-    expect(lines).not.toContain('old ask about villas');
-    expect(lines).toContain(`${STAFF_LINE_PREFIX}\nnew listing came in`);
-    expect(lines.at(-1)).toBe('hi again');
+    expect(lines).toEqual([
+      `${STAFF_LINE_PREFIX}\nnew listing came in`,
+      'hi again',
+    ]);
     expect(send).toHaveBeenCalledWith(CHAT, 'Welcome back.', {
       creditCharged: false,
     });
@@ -7156,8 +7338,22 @@ describe('WhatsappAiService sessions and summaries', () => {
     ]);
   });
 
-  it('seeds an expired history only from after the previous customer message', async () => {
-    const row = handled('villa to rent');
+  it('seeds an expired history from 24 hours back when the session started later', async () => {
+    summaries.get.mockResolvedValue(handled('villa to rent'));
+    respond('unused');
+
+    await turn();
+    const after = Date.now();
+
+    const [, , , limit, ids, { since }] = store.getChatHistory.mock.calls[0];
+    expect([limit, ids]).toEqual([20, ['m-new']]);
+    expect(since).toBeGreaterThanOrEqual(sec(now - 24 * HOUR) - 1);
+    expect(since).toBeLessThanOrEqual(sec(after - 24 * HOUR) - 1);
+  });
+
+  it('seeds an expired history from the session start when the session is older than 24 hours', async () => {
+    const row = { ...handled('villa to rent') };
+    row.sessionStartedAt = new Date(now - 30 * HOUR);
     summaries.get.mockResolvedValue(row);
     respond('unused');
 
@@ -7169,11 +7365,40 @@ describe('WhatsappAiService sessions and summaries', () => {
       CHAT,
       20,
       ['m-new'],
-      { since: sec(row.previousInboundAt.getTime()) },
+      { since: sec(row.sessionStartedAt.getTime()) - 1 },
     );
   });
 
-  it('counts a budget kept only in the summary as a source for the reply', async () => {
+  it('keeps a staff line sent just before the session-opening message and drops one older than 24 hours', async () => {
+    summaries.get.mockResolvedValue(opened());
+    await redis.setJson(HIST_KEY, [
+      { role: 'user', content: 'old ask about villas', at: now - 30 * HOUR },
+      {
+        role: 'assistant',
+        content: `${STAFF_LINE_PREFIX}\nold offer`,
+        at: now - 26 * HOUR,
+      },
+      {
+        role: 'assistant',
+        content: `${STAFF_LINE_PREFIX}\nour deal is on the table`,
+        at: now - 2 * 60 * 1000,
+      },
+    ]);
+    store.getChatHistory.mockResolvedValue([]);
+    respond('villa to rent');
+
+    await turn('sure, tell me');
+
+    const lines = replyCalls()[0]
+      .messages.slice(1)
+      .map((m: any) => m.content);
+    expect(lines).toEqual([
+      `${STAFF_LINE_PREFIX}\nour deal is on the table`,
+      'sure, tell me',
+    ]);
+  });
+
+  it('never counts a customer budget kept in the summary as a source for the reply', async () => {
     summaries.get.mockResolvedValue(
       handled('two bedroom rent, budget AED 95,000 a year'),
     );
@@ -7182,8 +7407,7 @@ describe('WhatsappAiService sessions and summaries', () => {
 
     await turn('any news?');
 
-    expect(trace.blocked).toBeUndefined();
-    expect(send).toHaveBeenCalledWith(CHAT, reply, { creditCharged: false });
+    expect(trace.blocked?.[0]?.check).toBe('grounding');
   });
 
   it('blocks the same unsourced budget when there is no summary', async () => {
@@ -7193,6 +7417,21 @@ describe('WhatsappAiService sessions and summaries', () => {
     await turn('any news?');
 
     expect(trace.blocked?.[0]?.check).toBe('grounding');
+  });
+
+  it('drops a stored requirement field that searches no longer take', async () => {
+    await redis.setJson(`wa:ai:reqs:user-1:${CHAT}`, {
+      bedrooms: 2,
+      budgetText: '80k a month',
+      searchedAt: now - 3 * HOUR,
+    });
+    respond(null);
+
+    await turn();
+
+    const system = replyCalls()[0].messages[0].content;
+    expect(system).toContain('bedrooms: 2');
+    expect(system).not.toContain('budgetText');
   });
 
   it('states the age of the last search in hours', async () => {

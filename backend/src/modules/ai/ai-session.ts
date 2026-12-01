@@ -36,17 +36,29 @@ export function summarizerInput(
   ].join('\n');
 }
 
-// Lines up to and including the last customer line sent before the session start; the last line always stays, so clock skew cannot cut the message being answered.
+// The earlier of the session start and the start of the last window, so a line sent just before the session-opening message stays.
+export function sessionCutMs(
+  sessionStartMs: number,
+  nowMs: number,
+  windowMs: number,
+): number {
+  return Math.min(sessionStartMs, nowMs - windowMs);
+}
+
+// Drops every line sent before the cut point; untimed AI replies and tool rounds leave with the line they answered. The last line always stays, so clock skew cannot cut the message being answered.
 export function sessionCutCount(
   history: { role: string; at?: number }[],
-  sessionStartMs: number,
+  cutMs: number,
 ): number {
-  for (let i = history.length - 1; i >= 0; i--) {
-    const m = history[i];
-    if (m.role !== 'user') continue;
-    if (typeof m.at !== 'number' || m.at < sessionStartMs) {
-      return Math.min(i + 1, history.length - 1);
+  if (history.length === 0) return 0;
+  const inSession = (m: { at?: number }) =>
+    typeof m.at === 'number' && m.at >= cutMs;
+  let lastOld = -1;
+  history.forEach((m, i) => {
+    if (typeof m.at === 'number' ? !inSession(m) : m.role === 'user') {
+      lastOld = i;
     }
-  }
-  return 0;
+  });
+  const first = history.findIndex((m, i) => i > lastOld && inSession(m));
+  return Math.min(first === -1 ? lastOld + 1 : first, history.length - 1);
 }

@@ -102,6 +102,25 @@ describe('WhatsappAiPromptBuilderService', () => {
       expect(result).toContain('2 Bed');
     });
 
+    it('prints the price in en-US whatever the default locale', () => {
+      const original = Number.prototype.toLocaleString;
+      const spy = jest
+        .spyOn(Number.prototype, 'toLocaleString')
+        .mockImplementation(function (this: number, locale, options) {
+          return original.call(this, locale ?? 'de-DE', options);
+        });
+      try {
+        const result = service.formatToolResult(
+          [makeUnit({ price: '85000' })],
+          1,
+          'AED',
+        );
+        expect(result).toContain('Price: AED 85,000');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('labels FOR_SALE units as For Sale', () => {
       const unit = makeUnit({ propertyType: PropertyType.FOR_SALE });
       const result = service.formatToolResult([unit], 1, '');
@@ -360,6 +379,18 @@ describe('WhatsappAiPromptBuilderService', () => {
       expect(RULES_BLOCK).toMatch(/in any language or script/);
       expect(RULES_BLOCK).toMatch(
         /Never repeat a staff message as your own words/,
+      );
+    });
+
+    it('lets the latest staff message win on price and availability', () => {
+      expect(RULES_BLOCK).toContain(
+        'The latest staff message wins on price and availability.',
+      );
+    });
+
+    it('has prices copied exactly as the listing shows them in every language', () => {
+      expect(RULES_BLOCK).toContain(
+        'Write every price exactly as the listing shows it, in any reply language: its digits, comma thousands and currency code, never in words, never regrouped or shortened.',
       );
     });
 
