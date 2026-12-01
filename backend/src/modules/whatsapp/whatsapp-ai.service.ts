@@ -23,9 +23,7 @@ import {
   buildPlaceIndex,
   escapeRegExp,
   resolvePlaceGroup,
-  unitCore,
 } from './whatsapp-ai-places';
-import { amountsIn, AT_LEAST_WORDS } from './whatsapp-ai-parse';
 import {
   MEDIA_TURN_LINE,
   WhatsappAiPromptBuilderService,
@@ -38,7 +36,6 @@ import {
   stripCompanyNameHeader,
   stripStaffLinePrefix,
   compactToolResult,
-  normalizeDigits,
   scriptLanguage,
   stripInvisible,
   DIRECT_CONTACT_RESPONSE,
@@ -86,12 +83,7 @@ import {
   CheckName,
   ReplyCheckContext,
   ReplyViolation,
-  StaffUnitNote,
-  bindsTo,
-  placeKeys,
-  staffPrices,
   validateReply,
-  withdrawnUnits,
 } from './whatsapp-ai-guards';
 import {
   CustomerSignalResult,
@@ -125,6 +117,7 @@ import {
   SUMMARIZER_PROMPT,
   SessionLine,
   sessionCutCount,
+  sessionCutMs,
   summarizerInput,
 } from '@modules/ai/ai-session';
 
@@ -307,6 +300,7 @@ export interface ChatStateKeys {
   heldComplaint: string;
   requirements: string;
   shown: string;
+  language: string;
 }
 
 // What happened in the chat outside an AI turn, merged into AI history at the next turn.
@@ -351,6 +345,12 @@ const STAFF_MEDIA_MARKERS: Readonly<Record<string, string>> = {
 
 const STAFF_MEDIA_MARKER_DEFAULT = '[sent a file]';
 
+// A staff line that is only one of these markers carries no caption.
+const STAFF_MEDIA_ONLY_LINES = new Set([
+  ...Object.values(STAFF_MEDIA_MARKERS),
+  STAFF_MEDIA_MARKER_DEFAULT,
+]);
+
 // Appended to the system prompt for the one retry after an empty or junk reply.
 const WRITE_REPLY_NUDGE =
   "Your previous answer was empty or unusable. Answer the customer's latest message now, in their language, following the rules: call a tool if a rule says so, otherwise write the reply using only facts from this conversation and its tool results.";
@@ -360,7 +360,14 @@ const HANDOFF_BACKSTOP_NUDGE =
   "Check the customer's latest messages again: they may be asking for a person, a callback, a viewing, a booking or a hold, or making a complaint. If so, call escalate_to_staff now; otherwise do not call it.";
 
 const STAFF_MESSAGES_HEADER = `[STAFF MESSAGES ${MARKER_TOKEN}]
-A person from the team wrote these to this customer, in any language or script. A price, offer, arrangement or figure in them is the company's word and overrides listings; a requirement in them (bedrooms, budget, area) replaces the customer's earlier ones; a unit they call rented, sold or unavailable is never offered. Never repeat these lines as your own words. An offer in a line marked older than 7 days must be confirmed by staff before you quote it.`;
+A person from the team wrote the chat lines that start with "${STAFF_LINE_PREFIX}" to this customer, in any language or script. A price, offer, arrangement or figure in them is the company's word and overrides listings; a requirement in them (bedrooms, budget, area) replaces the customer's earlier ones; a unit they call rented, sold or unavailable is never offered. Never repeat these lines as your own words.`;
+
+const STAFF_COPY_HEADER = `[STAFF MESSAGES ${MARKER_TOKEN}] Staff wrote in this chat (their word replaces these listings on price and availability):`;
+
+// Listing results that get this session's staff lines copied under them.
+const STAFF_COPY_TOOLS = new Set(['search_properties', 'list_locations']);
+const STAFF_COPY_LINES = 3;
+const STAFF_COPY_LINE_CHARS = 500;
 
 const LATE_MESSAGES_NOTE = `[LATE MESSAGES ${MARKER_TOKEN}]
 An older message arrived late and is outdated; answer only the newest messages.`;
@@ -413,7 +420,7 @@ const REQUIREMENT_GROUPS: readonly (readonly string[])[] = [
   ['kind'],
   ['city', 'place'],
   ['bedrooms', 'studio', 'minBedrooms', 'maxBedrooms'],
-  ['budgetText', 'minPrice', 'maxPrice'],
+  ['minPrice', 'maxPrice'],
   ['budgetCurrency'],
   ['budgetPeriod'],
 ];
@@ -429,13 +436,20 @@ const isSet = (value: unknown): boolean =>
 const PLACE_FIELDS = ['city', 'place'];
 const BEDROOM_FIELDS = ['bedrooms', 'studio', 'minBedrooms', 'maxBedrooms'];
 const BUDGET_FIELDS = [
-  'budgetText',
   'minPrice',
   'maxPrice',
   'budgetCurrency',
   'budgetPeriod',
 ];
 const SEARCHED_AT = 'searchedAt';
+const REQUIREMENT_FIELDS = new Set([...REQUIREMENT_GROUPS.flat(), SEARCHED_AT]);
+
+// Stored requirements keep only current search fields, so a removed argument never comes back.
+const knownRequirements = (stored: Requirements | null): Requirements | null =>
+  stored &&
+  Object.fromEntries(
+    Object.entries(stored).filter(([field]) => REQUIREMENT_FIELDS.has(field)),
+  );
 
 const placeValues = (args: Requirements): string[] =>
   PLACE_FIELDS.flatMap((field) => {
@@ -538,15 +552,6 @@ function searchAge(ms: number): string {
   return `${Math.floor(ms / DAY_MS)} days ago`;
 }
 
-// Figures written in words in a staff line ("ایک لاکھ چالیس ہزار") are added as digits for the model and the checks.
-export function withStaffFigures(line: string): string {
-  const digits = normalizeDigits(line).replace(/[,٬\s]/g, '');
-  const figures = [...new Set(amountsIn(line))]
-    .filter((v) => v >= 100 && !digits.includes(String(v)))
-    .map((v) => v.toLocaleString('en-US'));
-  return figures.length ? `${line} (${figures.join(', ')})` : line;
-}
-
 // Gates opted-out chats and signals the hand-off backstop.
 const HANDOFF_FIELD = `
 handoff is a separate field, never a label: "complaint" or "request" when one fits (complaint when both do), otherwise null.
@@ -630,7 +635,7 @@ export function parseTurnRead(
   };
 }
 
-// Classifier-down reading: exact stop words only, the script for the language.
+// Classifier-down reading: exact stop words only; classify fills the chat's last known language.
 export function keywordRead(
   text: string,
   via: TurnRead['via'],
@@ -774,61 +779,6 @@ export function cardSentences(text: string): { intro: string; after: string } {
   };
 }
 
-const EXACT_BEDROOMS =
-  /(?<![\d.])(\d{1,2})\s*[-+]?\s*(?:bed(?:room)?s?|br|bhk|bd|beds|kamr[ae]|کمر[ےہ]|غرف[ةه]?)\b/iu;
-
-const OR_MORE = /\b(or more|plus)\b|\d\s*\+/iu;
-
-export interface StaffNotes {
-  withdrawn: StaffUnitNote[];
-  prices: StaffUnitNote[];
-}
-
-const listingPlaces = (unit: Listing['unit']): string[] =>
-  placeKeys([
-    unit.asset?.name,
-    unit.asset?.locality?.name,
-    unit.asset?.locality?.city?.name,
-  ]);
-
-const notesFor = (notes: StaffUnitNote[], unit: Listing['unit']) => {
-  const core = unitCore(unit.unitNumber ?? '');
-  const places = listingPlaces(unit);
-  return notes.filter((n) => n.unit === core && bindsTo(n, places));
-};
-
-export const staffWithdrew = (staff: StaffNotes, unit: Listing['unit']) =>
-  notesFor(staff.withdrawn, unit).length > 0;
-
-export const staffPriceOf = (staff: StaffNotes, unit: Listing['unit']) =>
-  notesFor(staff.prices, unit).pop()?.price;
-
-// Listings the cards show: not withdrawn by staff, at the staff price, at the bedroom count the customer gave when any listing has it.
-export function shownListings(
-  listings: Listing[],
-  staff: StaffNotes,
-  text: string,
-): Listing[] {
-  const asked = EXACT_BEDROOMS.exec(normalizeDigits(text));
-  const bedrooms =
-    asked && !OR_MORE.test(text) && !AT_LEAST_WORDS.test(text)
-      ? Number(asked[1])
-      : undefined;
-  const kept = listings.filter(({ unit }) => !staffWithdrew(staff, unit));
-  const exact = kept.filter(
-    ({ unit }) =>
-      bedrooms === undefined ||
-      unit.bedrooms == null ||
-      unit.bedrooms === bedrooms,
-  );
-  return (exact.length ? exact : kept).map((listing) => {
-    const price = staffPriceOf(staff, listing.unit);
-    return price === undefined
-      ? listing
-      : { ...listing, unit: { ...listing.unit, price } as Listing['unit'] };
-  });
-}
-
 const quoteCustomerMessage = (text: string): string =>
   `<customer_message>\n${text.replace(/[<>]/g, ' ')}\n</customer_message>`;
 
@@ -858,10 +808,9 @@ const lockStillHeld = async (isLockHeld: LockProbe): Promise<boolean> =>
 const epochSeconds = (at: Date): number =>
   Math.floor(new Date(at).getTime() / 1000);
 
-// The summary the reply reads and the session start the history is cut at; nulls mean the behavior before sessions.
+// The summary the reply reads; null means no notes from earlier chats.
 interface SessionView {
   summary: string | null;
-  startMs: number | null;
 }
 
 // One turn's chat, transport and provider, passed to every gate.
@@ -972,6 +921,10 @@ export class WhatsappAiService implements OnModuleInit {
 
   private shownKey(userId: string, chatId: string): string {
     return `wa:ai:shown:${userId}:${chatId}`;
+  }
+
+  private languageKey(userId: string, chatId: string): string {
+    return `wa:ai:lang:${userId}:${chatId}`;
   }
 
   private heldComplaintKey(userId: string, chatId: string): string {
@@ -1141,6 +1094,7 @@ export class WhatsappAiService implements OnModuleInit {
       heldComplaint: this.heldComplaintKey(userId, chatId),
       requirements: this.requirementsKey(userId, chatId),
       shown: this.shownKey(userId, chatId),
+      language: this.languageKey(userId, chatId),
     };
   }
 
@@ -1169,6 +1123,7 @@ export class WhatsappAiService implements OnModuleInit {
     await this.redis.delByPattern(this.heldComplaintKey(userId, '*'));
     await this.redis.delByPattern(this.requirementsKey(userId, '*'));
     await this.redis.delByPattern(this.shownKey(userId, '*'));
+    await this.redis.delByPattern(this.languageKey(userId, '*'));
   }
 
   // Same cap and TTL a delivered turn applies.
@@ -1787,7 +1742,44 @@ export class WhatsappAiService implements OnModuleInit {
     } finally {
       llmCall.ms = Date.now() - startedAt;
     }
+    if (read.via === 'classified' && read.lang) {
+      await this.rememberLanguage(ctx, read.lang);
+    } else if (!read.lang && !stopLanguage) {
+      read = { ...read, lang: await this.lastLanguage(ctx) };
+    }
     return finish(read);
+  }
+
+  // The classifier's last language for this chat answers the fixed lines when it cannot read a turn.
+  private async rememberLanguage(
+    ctx: TurnContext,
+    lang: string,
+  ): Promise<void> {
+    try {
+      await this.redis.setJson(
+        this.languageKey(ctx.userId, ctx.chatId),
+        lang,
+        this.AI_STATE_TTL_MS,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to store the reply language of ${ctx.userId}:${ctx.chatId}: ${errorMessage(err)}`,
+      );
+    }
+  }
+
+  private async lastLanguage(ctx: TurnContext): Promise<string | null> {
+    try {
+      const lang = await this.redis.getJson<string>(
+        this.languageKey(ctx.userId, ctx.chatId),
+      );
+      return typeof lang === 'string' && LANG_CODE.test(lang) ? lang : null;
+    } catch (err) {
+      this.logger.warn(
+        `Failed to read the reply language of ${ctx.userId}:${ctx.chatId}: ${errorMessage(err)}`,
+      );
+      return null;
+    }
   }
 
   // Test callers run turns without intake; this records the newest customer message time as intake does.
@@ -2489,6 +2481,14 @@ export class WhatsappAiService implements OnModuleInit {
       );
       const pending = await this.peekEvents(userId, chatId);
       const summaryRow = await this.readSummary(companyId, userId, chatId);
+      // Null keeps the behavior before sessions.
+      const cutMs = summaryRow
+        ? sessionCutMs(
+            summaryRow.sessionStartedAt.getTime(),
+            flushStartedAt,
+            REPLY_WINDOW_S * 1000,
+          )
+        : null;
       // Seeded history already holds every stored line, so pending events are only consumed then.
       const history = stored
         ? this.mergeEvents(stored, pending.events).history
@@ -2498,9 +2498,8 @@ export class WhatsappAiService implements OnModuleInit {
             chatId,
             pendingMessageIds,
             options.historyReader,
-            summaryRow
-              ? { since: epochSeconds(summaryRow.previousInboundAt) }
-              : {},
+            // Since is exclusive, so rows sent in the cut point's first second stay.
+            cutMs === null ? {} : { since: epochSeconds(new Date(cutMs)) - 1 },
           );
       history.push({
         role: 'user',
@@ -2569,19 +2568,13 @@ export class WhatsappAiService implements OnModuleInit {
       }
 
       const session = await this.openSession(ctx, summaryRow, deadline);
-      // The previous session reaches the model only as the summary.
-      const cut =
-        session.startMs === null
-          ? 0
-          : sessionCutCount(history, session.startMs);
+      // Lines before the cut point reach the model only as the summary.
+      const cut = cutMs === null ? 0 : sessionCutCount(history, cutMs);
       history.splice(0, cut);
       // Late lines stay in stored history but reach the model only as the late note.
       const late = stored
         ? pending.events.filter(
-            (e) =>
-              e.late &&
-              !e.change &&
-              (session.startMs === null || e.at >= session.startMs),
+            (e) => e.late && !e.change && (cutMs === null || e.at >= cutMs),
           )
         : [];
       const lateIds = new Set(late.map((e) => e.id));
@@ -2611,31 +2604,18 @@ export class WhatsappAiService implements OnModuleInit {
           this.isStaffLine(m) && typeof m.at === 'number' && m.at > searchedAt,
       );
       const check: ReplyCheckContext = {
-        customerText: cleaned,
-        customerHistory: [
-          ...(session.summary ? [session.summary] : []),
-          ...history
-            .slice(0, -1)
-            .filter((m) => m.role === 'user')
-            .map((m) => m.content ?? ''),
-        ],
         toolResults: history
           .filter((m) => m.role === 'tool')
           .map((m) => m.content ?? ''),
         staffLines: history
           .filter((m) => this.isStaffLine(m))
-          .map((m) => withStaffFigures(stripStaffLinePrefix(m.content ?? ''))),
+          .map((m) => stripStaffLinePrefix(m.content ?? '')),
+        ownReplies: history
+          .filter((m) => m.role === 'assistant' && !this.isStaffLine(m))
+          .map((m) => m.content ?? ''),
         notes: this.companyNotes(systemPrompt, contextBlock),
         escalated: false,
       };
-      const placeRows = check.staffLines.length
-        ? await this.companyPlaceRows(companyId, userId)
-        : [];
-      const staff: StaffNotes = {
-        withdrawn: withdrawnUnits(check.staffLines, placeRows),
-        prices: staffPrices(check.staffLines, placeRows),
-      };
-      check.staffPrices = staff.prices;
       let settled: TurnRead | null = null;
       const asked: { reason: HandoffReason | null } = { reason: null };
       const labelsReady = reading.then((read) => {
@@ -2654,6 +2634,7 @@ export class WhatsappAiService implements OnModuleInit {
         ]
           .filter(Boolean)
           .join('\n\n'),
+        staffCopy: this.staffCopyBlock(history),
         readNote: () => (settled ? readNote(settled) : ''),
         labelsReady,
         language: () => fixedLanguage(settled, cleaned),
@@ -2670,7 +2651,6 @@ export class WhatsappAiService implements OnModuleInit {
         fallbackCurrency,
         deadline,
         trace,
-        staff,
         shownBefore,
         // A request or complaint read only asks the model once more; code never escalates on it.
         handoffSignal: () => {
@@ -2678,20 +2658,13 @@ export class WhatsappAiService implements OnModuleInit {
           return !!read?.handoff && !read.wantsStop;
         },
         // A complaint hand-off is card-free, so the loop keeps the model's whole text.
-        visible: (listings) =>
-          asked.reason !== 'complaint'
-            ? shownListings(listings, staff, cleaned)
-            : [],
+        visible: (listings) => (asked.reason !== 'complaint' ? listings : []),
         carryRequirements: async (args) => {
-          // A unit lookup never takes bedrooms from an earlier search or from the model.
+          // A unit lookup is found by its unit, so no bedroom filter can hide it.
           if (isSet(args.unit)) {
-            return EXACT_BEDROOMS.test(normalizeDigits(customerWords(cleaned)))
-              ? args
-              : Object.fromEntries(
-                  Object.entries(args).filter(
-                    ([f]) => !BEDROOM_FIELDS.includes(f),
-                  ),
-                );
+            return Object.fromEntries(
+              Object.entries(args).filter(([f]) => !BEDROOM_FIELDS.includes(f)),
+            );
           }
           if (!requirements || staffNewer) return args;
           const type = (v: unknown) =>
@@ -2772,11 +2745,10 @@ export class WhatsappAiService implements OnModuleInit {
       const cards =
         modelFailed || reason === 'complaint'
           ? []
-          : renderCards(
-              shownListings(answer.listings, staff, cleaned),
-              fallbackCurrency,
-              lang.code,
-            ).slice(0, envInt('AI_MAX_CARDS', 10, 1));
+          : renderCards(answer.listings, fallbackCurrency, lang.code).slice(
+              0,
+              envInt('AI_MAX_CARDS', 10, 1),
+            );
       trace.cards = cards.length;
       const body = modelFailed ? '' : answer.reply;
       const reply = [
@@ -3324,6 +3296,7 @@ export class WhatsappAiService implements OnModuleInit {
     systemPrompt: string;
     history: StoredHistoryMessage[];
     staffNote: string;
+    staffCopy: string;
     readNote: () => string;
     labelsReady: Promise<void>;
     language: () => FixedLanguage;
@@ -3337,7 +3310,6 @@ export class WhatsappAiService implements OnModuleInit {
     fallbackCurrency: string;
     deadline: number;
     trace: TurnTrace;
-    staff: StaffNotes;
     shownBefore: ShownUnit[];
     handoffSignal: () => boolean;
     visible: (listings: Listing[]) => Listing[];
@@ -3356,6 +3328,13 @@ export class WhatsappAiService implements OnModuleInit {
     let toolCallsRun = 0;
     let nudged = false;
     let violation: ReplyViolation | null = null;
+    const listed = new Set<ParsedToolCall>();
+    let staffCopyAt = -1;
+    const request = () =>
+      this.requestMessages(ctx.history, turn, {
+        at: staffCopyAt,
+        block: ctx.staffCopy,
+      });
     const done = (
       reply: string,
       after = '',
@@ -3374,7 +3353,6 @@ export class WhatsappAiService implements OnModuleInit {
     const silent = (providerFailed = false) =>
       done('', '', 'static', providerFailed);
     // Cards carry the answer when the sentence before them cannot be sent; otherwise the fixed line for the check, or silence.
-    // Cards code will send: a unit staff withdrew never counts.
     const shown = () => ctx.visible(listings).length > 0;
     const declined = (): LoopResult => {
       const lang = ctx.language().code;
@@ -3425,7 +3403,7 @@ export class WhatsappAiService implements OnModuleInit {
                 .filter(Boolean)
                 .join('\n\n'),
             },
-            ...this.requestMessages(ctx.history, turn),
+            ...request(),
           ],
           true,
           ctx.provider,
@@ -3495,7 +3473,7 @@ export class WhatsappAiService implements OnModuleInit {
       let raw: ChatCompletion | null = null;
       try {
         raw = await this.callLLM(
-          [system, ...this.requestMessages(ctx.history, turn)],
+          [system, ...request()],
           !lastStep || escalateOnly,
           ctx.provider,
           ctx.trace,
@@ -3548,9 +3526,10 @@ export class WhatsappAiService implements OnModuleInit {
           }
           const result = limited
             ? TOOL_LIMIT_RESULT
-            : await this.runTool(call, ctx, listings, queued);
+            : await this.runTool(call, ctx, listings, queued, listed);
           if (call.name !== ESCALATE_TOOL) toolCallsRun++;
           turn.push({ role: 'tool', content: result, tool_call_id: call.id });
+          if (listed.has(call)) staffCopyAt = turn.length - 1;
         }
         continue;
       }
@@ -3644,7 +3623,6 @@ export class WhatsappAiService implements OnModuleInit {
       userId: string;
       fallbackCurrency: string;
       trace: TurnTrace;
-      staff: StaffNotes;
       escalate: (reason: HandoffReason) => void;
       carryRequirements: (args: Requirements) => Promise<Requirements>;
       shownBefore: ShownUnit[];
@@ -3654,6 +3632,7 @@ export class WhatsappAiService implements OnModuleInit {
     },
     listings: Listing[],
     queued: { photos?: LoopResult['photos'] } = {},
+    listed?: Set<ParsedToolCall>,
   ): Promise<string> {
     const startedAt = Date.now();
     let result: string;
@@ -3704,28 +3683,7 @@ export class WhatsappAiService implements OnModuleInit {
         }
         listings.push(...(output.listings ?? []));
         if (output.escalation) ctx.escalate(output.escalation);
-        const found = output.listings ?? [];
-        const gone = found
-          .filter(({ unit }) => staffWithdrew(ctx.staff, unit))
-          .map(({ unit }) => unit.unitNumber ?? '');
-        if (gone.length) {
-          note = [
-            note,
-            `Staff said ${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} no longer available: never offer ${gone.length === 1 ? 'it' : 'them'} or say ${gone.length === 1 ? 'it is' : 'they are'} available, whatever this result shows.`,
-          ]
-            .filter(Boolean)
-            .join('\n');
-        }
-        for (const { unit } of found) {
-          const price = staffPriceOf(ctx.staff, unit);
-          if (price === undefined) continue;
-          note = [
-            note,
-            `Staff set the price of unit ${unit.unitNumber ?? ''} to ${price.toLocaleString('en-US')}: it replaces the price this result shows, also for monthly and yearly figures.`,
-          ]
-            .filter(Boolean)
-            .join('\n');
-        }
+        if (STAFF_COPY_TOOLS.has(call.name)) listed?.add(call);
         result = note ? `${output.text}\n${note}` : output.text;
       } catch (err) {
         this.logger.error(
@@ -3759,7 +3717,6 @@ export class WhatsappAiService implements OnModuleInit {
   private async photoContext(
     ctx: {
       fallbackCurrency: string;
-      staff: StaffNotes;
       shownBefore: ShownUnit[];
       labelsReady: Promise<void>;
       language: () => FixedLanguage;
@@ -3776,40 +3733,41 @@ export class WhatsappAiService implements OnModuleInit {
           envInt('AI_MAX_CARDS', 10, 1),
         ),
       ],
-      withdrawn: (unit) => staffWithdrew(ctx.staff, unit),
       language: ctx.language().code,
     };
   }
 
-  // Staff lines outrank listing data: the latest few are restated beside the rules so a price they set holds.
+  // Staff lines outrank listing data: the guidance sits beside the rules while the chat holds a staff line.
   private staffMessagesNote(history: StoredHistoryMessage[]): string {
-    const lines = history
-      .filter((m) => this.isStaffLine(m))
-      .map((m) => ({ line: stripStaffLinePrefix(m.content ?? ''), at: m.at }))
-      .filter(({ line }) => line !== STAFF_DELETED_MARKER)
-      .slice(-3)
-      .map(({ line, at }) =>
-        typeof at === 'number' && Date.now() - at > 7 * DAY_MS
-          ? `- (older than 7 days) "${withStaffFigures(line)}"`
-          : `- "${withStaffFigures(line)}"`,
-      );
-    if (lines.length === 0) return '';
-    const gone = withdrawnUnits(
-      history
-        .filter((m) => this.isStaffLine(m))
-        .map((m) => stripStaffLinePrefix(m.content ?? '')),
-    ).map((n) =>
-      n.places.length ? `${n.unit} (${n.places.join(', ')})` : n.unit,
+    const staffLine = history.some(
+      (m) =>
+        this.isStaffLine(m) &&
+        stripStaffLinePrefix(m.content ?? '') !== STAFF_DELETED_MARKER,
     );
-    const goneLine = gone.length
-      ? `\nStaff said these units are no longer available: ${[...new Set(gone)].join(', ')}. Never offer them or say they are available.`
-      : '';
-    return `${STAFF_MESSAGES_HEADER}\n${lines.join('\n')}${goneLine}`;
+    return staffLine ? STAFF_MESSAGES_HEADER : '';
   }
 
+  // The newest staff lines of this session, word for word and oldest first; deleted and captionless media lines are left out.
+  private staffCopyBlock(history: StoredHistoryMessage[]): string {
+    const lines = history
+      .filter((m) => this.isStaffLine(m))
+      .map((m) => stripStaffLinePrefix(m.content ?? ''))
+      .filter(
+        (text) =>
+          text &&
+          text !== STAFF_DELETED_MARKER &&
+          !STAFF_MEDIA_ONLY_LINES.has(text),
+      )
+      .slice(-STAFF_COPY_LINES)
+      .map((text) => `- ${text.slice(0, STAFF_COPY_LINE_CHARS)}`);
+    return lines.length ? [STAFF_COPY_HEADER, ...lines].join('\n') : '';
+  }
+
+  // The staff copy rides only on the request, so it never enters stored history or the grounding sources.
   private requestMessages(
     history: StoredHistoryMessage[],
     turn: AiHistoryMessage[],
+    staffCopy?: { at: number; block: string },
   ): StoredHistoryMessage[] {
     const latestCall = turn.map((m) => m.role).lastIndexOf('assistant');
     const steps = turn.map((m, i) =>
@@ -3817,6 +3775,14 @@ export class WhatsappAiService implements OnModuleInit {
         ? { ...m, content: compactToolResult(m.content) }
         : m,
     );
+    const copyAt = staffCopy?.block ? staffCopy.at : -1;
+    if (copyAt >= 0 && copyAt < steps.length) {
+      const m = steps[copyAt];
+      steps[copyAt] = {
+        ...m,
+        content: `${m.content ?? ''}\n\n${staffCopy?.block}`,
+      };
+    }
     return this.boundHistory([...history, ...steps]);
   }
 
@@ -3865,11 +3831,8 @@ export class WhatsappAiService implements OnModuleInit {
     row: AiChatSummary | null,
     deadline: number,
   ): Promise<SessionView> {
-    if (!row) return { summary: null, startMs: null };
-    const view: SessionView = {
-      summary: row.summary,
-      startMs: row.sessionStartedAt.getTime(),
-    };
+    if (!row) return { summary: null };
+    const view: SessionView = { summary: row.summary };
     if (
       row.summarizedThrough &&
       row.summarizedThrough.getTime() >= row.previousInboundAt.getTime()
@@ -4030,11 +3993,7 @@ export class WhatsappAiService implements OnModuleInit {
             ? { role: 'user', content }
             : row.aiGenerated
               ? { role: 'assistant', content }
-              : this.staffHistoryMessage(
-                  row.timestamp
-                    ? `[sent ${new Date(row.timestamp * 1000).toISOString().slice(0, 10)}] ${content}`
-                    : content,
-                )),
+              : this.staffHistoryMessage(content)),
           ...meta,
         });
       }
@@ -4216,31 +4175,15 @@ export class WhatsappAiService implements OnModuleInit {
     }
   }
 
-  // Normalized building, area and city names per company building, so a staff line binds to the place it names.
-  private async companyPlaceRows(
-    companyId: string,
-    userId: string,
-  ): Promise<string[][]> {
-    try {
-      const rows = await this.repo.listLocations(companyId, userId);
-      return rows.map((r) =>
-        placeKeys([r.assetName, r.localityName, r.cityName]),
-      );
-    } catch (err) {
-      this.logger.warn(
-        `Company places unavailable for company ${companyId}: ${errorMessage(err)}`,
-      );
-      return [];
-    }
-  }
-
   private async readRequirements(
     userId: string,
     chatId: string,
   ): Promise<Requirements | null> {
     try {
-      return await this.redis.getJson<Requirements>(
-        this.requirementsKey(userId, chatId),
+      return knownRequirements(
+        await this.redis.getJson<Requirements>(
+          this.requirementsKey(userId, chatId),
+        ),
       );
     } catch (err) {
       this.logger.warn(

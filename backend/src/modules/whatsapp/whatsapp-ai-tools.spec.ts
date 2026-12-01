@@ -1107,7 +1107,7 @@ describe('budgets in regional words and periods', () => {
     expect(filters.budgetAmountMissing).toBe(true);
     expect(
       formatSearchResult({ units: [], total: 0 }, filters, 'AED'),
-    ).toContain('search again with it as budgetText');
+    ).toContain('search again with it as minPrice or maxPrice');
   });
 
   it('says a budget without a period was compared with the period each rental is closer to', () => {
@@ -1171,6 +1171,16 @@ describe('bedrooms are exact and carried over', () => {
     expect(
       parseSearchArgs({ bedrooms: 2, minBedrooms: 2, maxBedrooms: 2 }),
     ).toMatchObject({ minBedrooms: 2, maxBedrooms: 2 });
+  });
+
+  it('keeps the top open when minBedrooms is the floor of the exact count', () => {
+    expect(parseSearchArgs({ bedrooms: 2, minBedrooms: 2 })).toEqual({
+      minBedrooms: 2,
+    });
+    expect(parseSearchArgs({ minBedrooms: 2, kind: ['apartment'] })).toEqual({
+      minBedrooms: 2,
+      kind: ['apartment'],
+    });
   });
 
   it('turns bedrooms 1 into exactly one and repeats it in the result', () => {
@@ -1642,14 +1652,14 @@ describe('search: budget words, argument errors and unknown places', () => {
     })!;
     expect(problem).toContain('Unknown argument(s): budget.');
     expect(problem).toContain(
-      'Use only these names, for example: search_properties {"city":["Karachi"],"bedrooms":2,"budgetText":"80k a month"}',
+      'Use only these names, for example: search_properties {"city":["Karachi"],"bedrooms":2,"maxPrice":80000,"budgetPeriod":"month"}',
     );
     expect(
       toolArgumentProblems('search_properties', { bedrooms: 'two' }),
     ).not.toContain('for example');
   });
 
-  it('refuses a budget currency with no amount, naming budgetText with an example', () => {
+  it('refuses a budget currency with no amount, naming maxPrice with an example', () => {
     const problem = toolArgumentProblems('search_properties', {
       city: ['Dubai'],
       bedrooms: 1,
@@ -1659,7 +1669,9 @@ describe('search: budget words, argument errors and unknown places', () => {
     expect(problem).toContain(
       'ERROR: budget amount missing. budgetCurrency was sent without an amount',
     );
-    expect(problem).toContain('{"budgetText":"AED 120k yearly"}');
+    expect(problem).toContain(
+      '{"maxPrice":120000,"budgetCurrency":"AED","budgetPeriod":"year"}',
+    );
     for (const args of [
       { budgetCurrency: 'AED', maxPrice: 120000 },
       { budgetCurrency: 'AED', minPrice: '50k' },
@@ -2100,11 +2112,9 @@ describe('send_property_photos', () => {
   const run = (
     args: Record<string, unknown>,
     repo: ReturnType<typeof photoRepo>,
-    withdrawn = () => false,
   ) =>
     executeTool('send_property_photos', args, 'c1', 'u1', repo as any, 'USD', {
       shown,
-      withdrawn,
       language: 'en',
     });
 
@@ -2162,17 +2172,10 @@ describe('send_property_photos', () => {
     );
   });
 
-  it('sends nothing for a unit no longer available or withdrawn by staff', async () => {
+  it('sends nothing for a unit no longer available', async () => {
     const gone = await run({ unit: '7' }, photoRepo(null));
     expect(gone.photos).toBeUndefined();
     expect(gone.text).toMatch(/no longer available/);
-    const withdrawn = await run(
-      { unit: '7' },
-      photoRepo({ unit: unit(), links: ['https://x/1.jpg'] }),
-      () => true,
-    );
-    expect(withdrawn.photos).toBeUndefined();
-    expect(withdrawn.text).toMatch(/no longer available/);
   });
 
   it('ignores a wrong building when the unit number is unique among shown cards', () => {
@@ -2228,7 +2231,6 @@ describe('send_property_photos', () => {
       'USD',
       {
         shown: [{ unitId: 'u-9', unitNumber: '9', building: '~Sea_ *View*' }],
-        withdrawn: () => false,
         language: 'en',
       },
     );
@@ -2236,30 +2238,34 @@ describe('send_property_photos', () => {
   });
 });
 
-describe('budgetText', () => {
-  it.each([
-    [{ budgetText: 'dedh lakh' }, { maxPrice: 150000 }],
-    [
-      { budgetText: 'AED 120k yearly' },
-      { maxPrice: 120000, budgetCurrency: 'AED', budgetPeriod: 'year' },
-    ],
-    [{ budgetText: '1-2 lakh' }, { minPrice: 100000, maxPrice: 200000 }],
-    [
-      { budgetText: '٥٠ ألف ماہانہ' },
-      { maxPrice: 50000, budgetPeriod: 'month' },
-    ],
-  ])('reads %j with parseAmount', (args, expected) => {
-    expect(parseSearchArgs(args)).toEqual(expected);
+describe('budget arguments', () => {
+  it('uses the numbers the model sends, never re-read from wording', () => {
+    expect(parseSearchArgs({ maxPrice: 80000, budgetCurrency: 'AED' })).toEqual(
+      { maxPrice: 80000, budgetCurrency: 'AED' },
+    );
+    expect(parseSearchArgs({ minPrice: 5000, budgetPeriod: 'month' })).toEqual({
+      minPrice: 5000,
+      budgetPeriod: 'month',
+    });
   });
 
-  it('lets explicit numbers win over the wording', () => {
+  it('rejects budgetText as an unknown argument', () => {
     expect(
-      parseSearchArgs({ budgetText: 'dedh lakh', maxPrice: 90000 }),
-    ).toEqual({ maxPrice: 150000 });
+      toolArgumentProblems('search_properties', { budgetText: '80.000 AED' }),
+    ).toContain('Unknown argument(s): budgetText.');
   });
 
-  it('reports wording it could not read and uses no budget', () => {
-    const filters = parseSearchArgs({ budgetText: 'not too expensive' });
+  it('rejects a string budget a locale could read as 450.5 or 450500', () => {
+    expect(
+      toolArgumentProblems('search_properties', { maxPrice: 'BHD 450.500' }),
+    ).toContain('Wrong type: maxPrice must be');
+    expect(
+      toolArgumentProblems('search_properties', { maxPrice: 450.5 }),
+    ).toBeNull();
+  });
+
+  it('reports an amount it could not read and uses no budget', () => {
+    const filters = parseSearchArgs({ maxPrice: 'not too expensive' });
     expect(filters).toEqual({ budgetUnread: true });
     expect(
       formatSearchResult({ units: [], total: 0 }, filters, 'AED'),

@@ -1,9 +1,4 @@
-import {
-  amountsIn,
-  parseAmount,
-  parseBudgetText,
-  parseCurrency,
-} from './whatsapp-ai-parse';
+import { parseAmount, parseCurrency } from './whatsapp-ai-parse';
 
 describe('parseAmount', () => {
   it.each([
@@ -41,42 +36,15 @@ describe('parseAmount', () => {
   });
 });
 
-describe('parseBudgetText', () => {
-  it.each([
-    ['dedh lakh', { maxPrice: 150000 }],
-    ['under 80k a month', { maxPrice: 80000, period: 'month' }],
-    ['٥٠ ألف', { maxPrice: 50000 }],
-    ['1-2 lakh', { minPrice: 100000, maxPrice: 200000 }],
-    ['AED 120k/yr', { maxPrice: 120000, currency: 'AED', period: 'year' }],
-    ['above 2 crore', { minPrice: 20000000 }],
-    ['sawa lakh se zyada', { minPrice: 125000 }],
-    [
-      'between 50000 and 70000 per month',
-      { minPrice: 50000, maxPrice: 70000, period: 'month' },
-    ],
-    ['1.5m dirhams', { maxPrice: 1500000, currency: 'AED' }],
-    ['ایک لاکھ چالیس ہزار ماہانہ', { maxPrice: 140000, period: 'month' }],
-  ])('reads %j', (text, expected) => {
-    expect(parseBudgetText(text)).toEqual(expected);
+describe('parseAmount separators', () => {
+  it('leaves a lone dot group unread, since it is 450.5 or 450,500 by locale', () => {
+    expect(parseAmount('80.000').amount).toBeUndefined();
+    expect(parseAmount('BHD 450.500')).toEqual({ currency: 'BHD' });
+    expect(parseAmount('450.5').amount).toBe(450.5);
   });
 
-  it('reads a number as the highest budget and nothing from empty text', () => {
-    expect(parseBudgetText(90000)).toEqual({ maxPrice: 90000 });
-    expect(parseBudgetText('')).toEqual({});
-    expect(parseBudgetText('cheap please')).toEqual({});
-  });
-
-  it('keeps a euro budget as an unknown currency', () => {
-    expect(parseBudgetText('€2000')).toMatchObject({
-      maxPrice: 2000,
-      unknownCurrency: 'EUR',
-    });
-  });
-});
-
-describe('amountsIn', () => {
-  it('reads figures written in words in a staff line', () => {
-    expect(amountsIn('کرایہ اب ایک لاکھ چالیس ہزار ہے')).toEqual([140000]);
-    expect(amountsIn('rent for 1806 is now 95k')).toEqual([1806, 95000]);
+  it('reads no dot- or space-grouped thousands', () => {
+    expect(parseAmount('1.250.000,50').amount).toBeUndefined();
+    expect(parseAmount('91 000 AED').amount).toBeUndefined();
   });
 });

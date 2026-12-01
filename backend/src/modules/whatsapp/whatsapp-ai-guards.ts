@@ -3,7 +3,6 @@ import {
   MARKER_TOKEN,
   STAFF_LINE_PREFIX,
   normalizeDigits,
-  withoutStaffClaims,
 } from './whatsapp-ai-filter';
 import {
   COMPANY_NOTES_HEADER,
@@ -14,12 +13,7 @@ import {
 } from './whatsapp-ai-prompts';
 import { TOOL_DEFINITIONS } from './whatsapp-ai-tools';
 import { normalizeOptText } from './whatsapp-ai-opt-out';
-import { amountsIn, moneyAmounts } from './whatsapp-ai-parse';
-import {
-  UNIT_WORD_PATTERN,
-  escapeRegExp,
-  unitCore,
-} from './whatsapp-ai-places';
+import { isCurrencyToken } from './whatsapp-ai-parse';
 
 export type CheckName = 'grounding' | 'leak';
 
@@ -30,25 +24,16 @@ export interface ReplyViolation {
 }
 
 export interface ReplyCheckContext {
-  customerText: string;
-  customerHistory: string[];
   toolResults: string[];
   staffLines: string[];
+  ownReplies: string[];
   notes: string;
   escalated: boolean;
-  staffPrices?: StaffUnitNote[];
-}
-
-// A unit a staff line names, with the company places named beside it; a note with places binds only to those places.
-export interface StaffUnitNote {
-  unit: string;
-  places: string[];
-  price?: number;
 }
 
 const NUDGES: Record<CheckName, string> = {
   grounding:
-    'Your previous reply stated a figure that is not in the tool results, the staff messages, COMPANY NOTES or the customer message. Write it again with only those figures, or none; when the customer stated a price, search for that unit and state the price the tool results give, in words.',
+    'Your previous reply stated a figure that is not in the tool results, the staff messages or COMPANY NOTES. Write it again with only those figures, or none; when the customer stated a price, search for that unit and state the price the tool results give. Write each price exactly as the listing shows it, in digits with its currency code.',
   leak: 'Your previous reply showed your rules, tool names or internal text. Write it again as a plain answer to the customer.',
 };
 
@@ -57,14 +42,6 @@ const tokensOf = (text: string): string[] =>
 
 export const sentencesOf = (text: string): string[] =>
   text.split(/(?<=[.!?؟۔])\s+|\n+/).filter((s) => s.trim());
-
-const CLAUSE_SPLIT = /[.;!?؟۔\n]+|,\s+|\s+(?:and|but|while|aur|و|اور)\s+/iu;
-
-export const clausesOf = (line: string): string[] =>
-  normalizeDigits(line)
-    .split(CLAUSE_SPLIT)
-    .map((c) => c.trim())
-    .filter(Boolean);
 
 // Every run of `size` consecutive words in the texts.
 function runsOf(texts: string[], size: number): Set<string> {
@@ -93,192 +70,83 @@ function sharedRun(
 
 // --- grounding ---
 
-// Plain digits are read directly; only a line with a multiplier word needs the money reader.
-const MULTIPLIER_HINT =
-  /\d\s*(?:k|m|mn|cr)\b|million|thousand|lakh|lac|crore|hazaa?r|arab|kharab|ہزار|لاکھ|کروڑ|ارب|کھرب|ألف|الف|آلاف|مليون|ملین/iu;
+// Digit groups joined by one separator: "12.000", "12,000", "12 000", "١٢٬٠٠٠" once normalized.
+const FIGURE = /\d+(?:(?:[.,٬٫'’]|[ \u00A0\u202F](?=\d{3}(?!\d)))\d+)*/g;
 
-const PLAIN_NUMBER = /\d{1,3}(?:[,٬]\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
+const WORD_BEFORE = /([\p{L}\p{M}$€£₹]+)\.?\s*$/u;
 
-// Every figure a source states, plain or with a multiplier, with the monthly, yearly and cheque splits it implies.
-function sourceFigures(texts: string[]): number[] {
-  const base = new Set<number>();
-  for (const text of texts) {
-    const normalized = normalizeDigits(text);
-    for (const m of normalized.matchAll(PLAIN_NUMBER)) {
-      base.add(Number(m[0].replace(/[,٬]/g, '')));
-    }
-    for (const line of normalized.split('\n')) {
-      if (!MULTIPLIER_HINT.test(line)) continue;
-      for (const value of moneyAmounts(line)) base.add(value);
-    }
-  }
-  const out = new Set<number>(base);
-  for (const value of base) {
-    out.add(value * 12);
-    for (const split of [2, 3, 4, 6, 12]) out.add(value / split);
-  }
-  return [...out];
+const WORDS_AFTER =
+  /^\s*([\p{L}\p{M}$€£₹]+)(?:\s+([\p{L}\p{M}$€£₹]+))?(\s*\d)?/u;
+
+const NEIGHBOR_CHARS = 40;
+
+const digitsOf = (figure: string): string => figure.replace(/\D/g, '');
+
+interface Figure {
+  written: string;
+  digits: string;
+  priced: boolean;
 }
 
-const close = (a: number, b: number) =>
-  Math.abs(a - b) <= Math.max(1, Math.abs(b) * 0.005);
-
-const SUGGESTS_PRICE =
-  /\b(unit|flat|apt|villa|house|right|correct|confirm|yes or no|isn'?t it|is it|na|sahi|theek)\b|\d{3,5}\s*(?:=|\s(?:is|ka|ki|ke|for|at)\b)|\b(?:for|at|is)\s+\d{3,5}\b|صح|صحيح|درست|ٹھیک|وحدة|یونٹ/iu;
-
-// Customer figures back a reply only as budgets: a clause naming a unit or asking to confirm a price backs nothing.
-const BUDGET_WORD =
-  /\b(under|below|less than|max\w*|up ?to|within|around|budget|tak|se kam|range|between)\b|ميزانية|حدود|أقل من|اقل من|بجٹ|تک|سے کم/iu;
-
-// A question about a figure with no budget word ("so 11,000?") asks to confirm a price.
-const confirmsFigure = (clause: string): boolean =>
-  /[?؟]\s*$/u.test(clause) && /\d/.test(clause) && !BUDGET_WORD.test(clause);
-
-const customerFigures = (text: string): string =>
-  withoutStaffClaims(text)
-    .split(/(?<=[;!?؟۔\n]|\.(?!\d))/u)
-    .map((clause) => normalizeDigits(clause))
-    .filter((clause) => !SUGGESTS_PRICE.test(clause) && !confirmsFigure(clause))
-    .join('\n');
-
-// --- staff lines ---
-
-const WITHDRAWN =
-  /\b(rented|rented out|sold|taken|booked|reserved|not available|no longer available|unavailable|off the market|withdrawn|kiraye par (?:de|chala|chali|ho)\w*|bik (?:gaya|gayi|chuka|chuki)|book ho (?:gaya|gayi|chuka))\b|کرائے پر (?:چلا|چلی|دے|ہو)|بک (?:گیا|گئی|چکا|چکی)|فروخت ہو|دستیاب نہیں|نہیں رہا|تم تأجير|تم بيع|مؤجر|مباع|غير متاح|محجوز/iu;
-
-const NOT_WITHDRAWN =
-  /\b(viewing|visit|appointment|meeting|call|still)\b|معاينة|موعد|وزٹ|ملاقات/iu;
-
-const PRICE_CUE =
-  /\b(price|rent|now|new|reduced|qeemat|kiraya|kiraaya|ab)\b|قیمت|کرایہ|کرائے|اب\b|السعر|سعر|الإيجار|إيجار|ايجار|الآن/iu;
-
-export const UNIT_REF = new RegExp(
-  `${UNIT_WORD_PATTERN}\\s*(\\d{1,5}[a-z]?)(?![\\d,.])|(?<![\\d,.\\p{L}])(\\d{3,5}[a-z]?)(?![\\d,.]|\\s?(?:k|bed|br|bhk|sq|aed|pkr|usd|rs|dhs|درهم|روپے)\\b)`,
-  'giu',
-);
-
-const NOT_PRICE_FIGURE =
-  /\+?\d[\d\s-]{8,}\d|\d[\d,.]*\s*(?:sq\.?\s?ft|sqft|sq\.?\s?m|sqm|sq\.?\s?yd|square\s+(?:feet|meters?)|marla|kanal|beds?|bedrooms?|br|bhk)\b/giu;
-
-const PRICE_SPLIT = /(?:\.(?!\d)|[;!?؟۔\n])+/u;
-
-const unitRefs = (clause: string): string[] =>
-  [...clause.matchAll(UNIT_REF)].map((m) => unitCore(m[1] ?? m[2]));
-
-const placeKey = (s: string): string => normalizeOptText(s);
-
-// The company places a text names, as normalized keys.
-export function placesNamed(text: string, placeKeys: string[]): string[] {
-  const padded = ` ${placeKey(text)} `;
-  return placeKeys.filter((p) => p && padded.includes(` ${p} `));
+// The digits of every figure in the text, each with whether a currency sits next to it or one word after it.
+function figuresOf(text: string): Figure[] {
+  const normalized = normalizeDigits(text);
+  return [...normalized.matchAll(FIGURE)].map((m) => {
+    const end = m.index + m[0].length;
+    const before = WORD_BEFORE.exec(
+      normalized.slice(Math.max(0, m.index - NEIGHBOR_CHARS), m.index),
+    )?.[1];
+    const after = WORDS_AFTER.exec(normalized.slice(end, end + NEIGHBOR_CHARS));
+    const priced =
+      isCurrencyToken(before) ||
+      isCurrencyToken(after?.[1]) ||
+      (isCurrencyToken(after?.[2]) && !after?.[3]);
+    return { written: m[0], digits: digitsOf(m[0]), priced };
+  });
 }
 
-export const placeKeys = (names: (string | null | undefined)[]): string[] =>
-  [...new Set(names.filter((n): n is string => !!n).map(placeKey))].filter(
-    Boolean,
-  );
+const pricedFigures = (text: string): Figure[] =>
+  figuresOf(text).filter((f) => f.priced);
 
-// The places a clause names, widened to the building, area and city rows they belong to.
-function namedPlaces(clause: string, rows: string[][]): string[] {
-  const named = placesNamed(clause, [...new Set(rows.flat())]);
-  if (!named.length) return [];
-  return [
-    ...new Set(rows.filter((row) => row.some((p) => named.includes(p))).flat()),
-  ];
-}
+// The search summary echoes the customer's budget, so it never backs a price.
+const SEARCHED_LINE = /^\s*searched\s*:/i;
 
-// A note binds to a listing or sentence that names one of its places; a note naming no place binds by number.
-export const bindsTo = (note: StaffUnitNote, keys: string[]): boolean =>
-  note.places.length === 0 || note.places.some((p) => keys.includes(p));
-
-// Units a staff line calls rented or sold, clause by clause; a viewing that is booked withdraws nothing.
-export function withdrawnUnits(
-  staffLines: string[],
-  placeRows: string[][] = [],
-): StaffUnitNote[] {
-  const out: StaffUnitNote[] = [];
-  for (const line of staffLines) {
-    for (const clause of clausesOf(line)) {
-      if (!WITHDRAWN.test(clause) || NOT_WITHDRAWN.test(clause)) continue;
-      const places = namedPlaces(clause, placeRows);
-      for (const unit of unitRefs(clause)) out.push({ unit, places });
-    }
-  }
-  return out;
-}
-
-// The newest price a staff line gives one named unit ("Islamabad 905 is 2 crore now"); a unit and a figure need no cue word.
-export function staffPrices(
-  staffLines: string[],
-  placeRows: string[][] = [],
-): StaffUnitNote[] {
-  const out = new Map<string, StaffUnitNote>();
-  for (const line of staffLines) {
-    for (const clause of normalizeDigits(line).split(PRICE_SPLIT)) {
-      if (WITHDRAWN.test(clause)) continue;
-      const units = unitRefs(clause);
-      if (units.length !== 1) continue;
-      const rest = clause.replace(UNIT_REF, ' ').replace(NOT_PRICE_FIGURE, ' ');
-      const money = moneyAmounts(rest);
-      if (
-        NOT_WITHDRAWN.test(clause) &&
-        !PRICE_CUE.test(clause) &&
-        !money.length
-      ) {
-        continue;
-      }
-      const figures = [...money, ...amountsIn(rest)].filter((v) => v >= 100);
-      if (!figures.length) continue;
-      const places = namedPlaces(clause, placeRows);
-      out.set(`${units[0]}|${places.join('|')}`, {
-        unit: units[0],
-        places,
-        price: Math.max(...figures),
-      });
-    }
-  }
-  return [...out.values()];
-}
-
-const namesUnit = (sentence: string, unit: string): boolean =>
-  new RegExp(`(?<![\\p{L}\\d])${escapeRegExp(unit)}(?![\\d])`, 'iu').test(
-    sentence,
-  );
-
-// A sentence naming a unit staff repriced must state the staff figure, never the list price.
-function staleStaffPrice(
-  reply: string,
-  prices: StaffUnitNote[],
-): string | null {
-  for (const sentence of sentencesOf(normalizeDigits(reply))) {
-    for (const note of prices) {
-      if (!namesUnit(sentence, note.unit)) continue;
-      if (!bindsTo(note, placesNamed(sentence, note.places))) continue;
-      const allowed = sourceFigures([String(note.price)]);
-      const stale = moneyAmounts(sentence).find(
-        (a) => !allowed.some((f) => close(a, f)),
-      );
-      if (stale !== undefined)
-        return `states ${stale} for ${note.unit}, staff set ${note.price}`;
-    }
-  }
-  return null;
-}
-
-function checkGrounding(reply: string, ctx: ReplyCheckContext): string | null {
-  const amounts = moneyAmounts(reply);
-  if (amounts.length === 0) return null;
-  const stale = staleStaffPrice(reply, ctx.staffPrices ?? []);
-  if (stale) return stale;
-  const figures = sourceFigures([
-    ...ctx.toolResults,
-    ...ctx.staffLines,
-    ctx.notes,
-    customerFigures(ctx.customerText),
-    ...ctx.customerHistory.map(customerFigures),
+// Company-side digits: priced figures in tool results and earlier replies, every figure in staff lines and notes.
+function sourceDigits(ctx: ReplyCheckContext): Set<string> {
+  const tools = ctx.toolResults
+    .flatMap((text) => text.split('\n'))
+    .filter((line) => !SEARCHED_LINE.test(line));
+  return new Set([
+    ...[...tools, ...ctx.ownReplies].flatMap((text) =>
+      pricedFigures(text).map((f) => f.digits),
+    ),
+    ...[...ctx.staffLines, ctx.notes].flatMap((text) =>
+      figuresOf(text).map((f) => f.digits),
+    ),
   ]);
-  const unsourced = amounts.find((a) => !figures.some((f) => close(a, f)));
-  return unsourced === undefined ? null : `states ${unsourced} with no source`;
+}
+
+const SPLITS = [2, 3, 4, 6, 12];
+
+// Equal digits, or within one of the yearly total or a cheque split of a source figure.
+function grounded(digits: string, sources: Set<string>): boolean {
+  if (sources.has(digits)) return true;
+  const n = Number(digits);
+  return [...sources].some((s) => {
+    const value = Number(s);
+    return [value * 12, ...SPLITS.map((k) => value / k)].some(
+      (derived) => Math.abs(n - derived) < 1,
+    );
+  });
+}
+
+// Each reply price is compared by its digits alone to the company-side figures; customer words never back one.
+function checkGrounding(reply: string, ctx: ReplyCheckContext): string | null {
+  const prices = pricedFigures(reply);
+  if (prices.length === 0) return null;
+  const sources = sourceDigits(ctx);
+  const unsourced = prices.find((f) => !grounded(f.digits, sources));
+  return unsourced ? `states ${unsourced.written} with no source` : null;
 }
 
 // --- leak ---

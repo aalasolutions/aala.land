@@ -13,6 +13,7 @@ import {
   MARKER_TOKEN,
   STAFF_LINE_PREFIX,
 } from './whatsapp-ai-filter';
+import { money } from './whatsapp-ai-tools';
 
 // Keys are the search_properties sort values; the result header must name the order actually used.
 const SORT_LABELS: Record<string, string> = {
@@ -164,9 +165,7 @@ export class WhatsappAiPromptBuilderService {
         : `Unit ${u.unitNumber}`;
 
       const priceLabel =
-        u.price != null
-          ? `${currency} ${Number(u.price).toLocaleString()}`
-          : 'Price on request';
+        u.price != null ? money(currency, Number(u.price)) : 'Price on request';
       const rows = [
         `${i + 1}. ${typeLabel}${title}`,
         `   Price: ${priceLabel}`,

@@ -88,35 +88,6 @@ export function sanitizeInput(message: string): {
   };
 }
 
-// Header words that pose as the company side or the system.
-const ROLE_HEADER_WORDS = [
-  'staff',
-  'agent',
-  'team',
-  'admin',
-  'system',
-  'support',
-  'assistant',
-  'ai',
-];
-
-const ROLE_HEADER = new RegExp(
-  `^[\\s*_~>\`"'“‘«]*\\[\\s*(?:${ROLE_HEADER_WORDS.join('|')})\\b[^\\]\\n]{0,40}\\]`,
-  'i',
-);
-
-// Customer text without labeled staff claims or any line that carries a role header in any case ("[Staff]"), so no figure or unit is taken from them.
-export function withoutStaffClaims(text: string): string {
-  return text
-    .split('\n')
-    .filter(
-      (line) =>
-        !line.startsWith(CUSTOMER_CLAIM_LABEL) &&
-        !ROLE_HEADER.test(line.normalize('NFKC')),
-    )
-    .join('\n');
-}
-
 // The labeled staff claims in customer text, without the label and the posed header.
 export function staffClaimLines(text: string): string[] {
   return text
@@ -271,7 +242,7 @@ export function stripCompanyNameHeader(
 const ARABIC_SCRIPT = /\p{Script=Arabic}/u;
 const URDU_LETTERS = /[ٹڈڑںھہۓےۂۃیکگپچژ]/u;
 
-// Classifier-down fallback for fixed lines: Arabic script with Urdu letters is Urdu, other Arabic script Arabic, anything else English.
+// Fixed-line language when no classifier language is known for the chat: Arabic script with Urdu letters is Urdu, other Arabic script Arabic, anything else English.
 export function scriptLanguage(text: string): OptLanguage {
   if (!ARABIC_SCRIPT.test(text)) return 'en';
   return URDU_LETTERS.test(text) ? 'ur' : 'ar';

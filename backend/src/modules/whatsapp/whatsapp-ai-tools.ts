@@ -24,7 +24,6 @@ import {
 import {
   FOREIGN_SYMBOLS,
   parseAmount,
-  parseBudgetText,
   parseCurrency,
 } from './whatsapp-ai-parse';
 import type { OptLanguage } from './whatsapp-ai-opt-out';
@@ -205,7 +204,8 @@ const SEARCH_PARAMETERS = {
   minBedrooms: {
     type: 'integer',
     minimum: 0,
-    description: 'Only when the customer said "at least" or "or more".',
+    description:
+      'Fewest bedrooms, when the customer said "at least" or "or more" in any language.',
   },
   maxBedrooms: {
     type: 'integer',
@@ -217,20 +217,17 @@ const SEARCH_PARAMETERS = {
     minimum: 0,
     description: 'Minimum bathrooms.',
   },
-  budgetText: {
-    type: 'string',
-    description:
-      'The budget in the customer\'s words, for example "dedh lakh", "under 80k a month" or "٥٠ ألف". An offer for a unit is not a budget.',
-  },
   minPrice: {
     type: 'number',
     minimum: 0,
-    description: 'Lowest budget as a plain number.',
+    description:
+      'Lowest budget as a plain number in full, digits only ("dedh lakh" is 150000). An offer for a unit is not a budget.',
   },
   maxPrice: {
     type: 'number',
     minimum: 0,
-    description: 'Highest budget as a plain number.',
+    description:
+      'Highest budget as a plain number in full, digits only ("under 80k" is 80000).',
   },
   budgetCurrency: {
     type: 'string',
@@ -441,7 +438,7 @@ async function photoOutcome(
   }
   const title = unitTitle(unit.building, unit.unitNumber, photos.language);
   const found = await repo.unitPhotoLinks(companyId, unit.unitId, MAX_PHOTOS);
-  if (!found || photos.withdrawn(found.unit)) {
+  if (!found) {
     return { text: PHOTOS_GONE_RESULT(title) };
   }
   if (!found.links.length) return { text: PHOTOS_NONE_RESULT(title) };
@@ -698,32 +695,32 @@ export function parseSearchArgs(
   let minBedrooms = count(raw.minBedrooms);
   let maxBedrooms = count(raw.maxBedrooms);
   const exact = studio ? 0 : count(raw.bedrooms);
+  // A floor at or above the exact count ("2 or more") keeps the top open.
+  const floorOnly =
+    exact !== undefined &&
+    !studio &&
+    minBedrooms !== undefined &&
+    minBedrooms >= exact &&
+    maxBedrooms === undefined;
   if (exact !== undefined) {
     minBedrooms = Math.min(exact, minBedrooms ?? exact);
-    maxBedrooms = Math.max(exact, maxBedrooms ?? exact);
+    if (!floorOnly) maxBedrooms = Math.max(exact, maxBedrooms ?? exact);
   } else if (minBedrooms === 0) {
     minBedrooms = undefined;
   }
 
   const min = parseAmount(raw.minPrice);
   const max = parseAmount(raw.maxPrice);
-  const budget = parseBudgetText(raw.budgetText);
   const given = (v: unknown) =>
     (typeof v === 'number' && Number.isFinite(v)) ||
     (typeof v === 'string' && v.trim() !== '');
-  const fromText =
-    budget.minPrice !== undefined || budget.maxPrice !== undefined;
-  let minPrice = fromText ? budget.minPrice : min.amount;
-  let maxPrice = fromText ? budget.maxPrice : max.amount;
+  let minPrice = min.amount;
+  let maxPrice = max.amount;
   const budgetSwapped =
     minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice;
   if (budgetSwapped) [minPrice, maxPrice] = [maxPrice, minPrice];
-  const budgetCurrency = fromText
-    ? (budget.currency ?? parseCurrency(raw.budgetCurrency))
-    : (parseCurrency(raw.budgetCurrency) ??
-      max.currency ??
-      min.currency ??
-      budget.currency);
+  const budgetCurrency =
+    parseCurrency(raw.budgetCurrency) ?? max.currency ?? min.currency;
 
   const offset = count(raw.offset);
   const page =
@@ -732,7 +729,7 @@ export function parseSearchArgs(
 
   const lower = (v: unknown) =>
     typeof v === 'string' ? v.trim().toLowerCase() : '';
-  const period = budget.period ?? lower(raw.budgetPeriod);
+  const period = lower(raw.budgetPeriod);
   const sort = lower(raw.sort);
   const unitName = SIZE_UNITS.includes(lower(raw.sizeUnit))
     ? lower(raw.sizeUnit)
@@ -766,22 +763,18 @@ export function parseSearchArgs(
       ? undefined
       : (foreignCurrency(raw.budgetCurrency) ??
         max.unknownCurrency ??
-        min.unknownCurrency ??
-        budget.unknownCurrency),
+        min.unknownCurrency),
     budgetPeriod: period === 'year' || period === 'month' ? period : undefined,
     budgetSwapped: budgetSwapped || undefined,
     budgetUnread:
       (minPrice === undefined &&
         maxPrice === undefined &&
-        (given(raw.minPrice) ||
-          given(raw.maxPrice) ||
-          given(raw.budgetText))) ||
+        (given(raw.minPrice) || given(raw.maxPrice))) ||
       undefined,
     budgetAmountMissing:
       (!unit &&
         !given(raw.minPrice) &&
         !given(raw.maxPrice) &&
-        !given(raw.budgetText) &&
         (given(raw.budgetCurrency) || given(raw.budgetPeriod))) ||
       undefined,
     askedCurrency: unit
@@ -1145,7 +1138,8 @@ const unitLocation = (u: Unit) => {
     .join(', ');
 };
 
-const money = (currency: string, n: number) => `${currency} ${number(n)}`;
+export const money = (currency: string, n: number) =>
+  `${currency} ${number(n)}`;
 
 const currencyRange = (c: CurrencyCount) =>
   c.min === undefined || c.max === undefined
@@ -1425,7 +1419,7 @@ function budgetNotes(
   }
   if (filters.budgetAmountMissing) {
     lines.push(
-      'A budget currency or period was sent without an amount, so no budget was used. If the customer gave a budget, search again with it as budgetText.',
+      'A budget currency or period was sent without an amount, so no budget was used. If the customer gave a budget, search again with it as minPrice or maxPrice.',
     );
   }
   if (filters.minPrice === undefined && filters.maxPrice === undefined) {
@@ -1830,7 +1824,7 @@ interface ArgumentSchema {
 const MAX_NAMED_ARGUMENTS = 5;
 
 const SEARCH_EXAMPLE =
-  '{"city":["Karachi"],"bedrooms":2,"budgetText":"80k a month"}';
+  '{"city":["Karachi"],"bedrooms":2,"maxPrice":80000,"budgetPeriod":"month"}';
 
 // A currency with no amount searches without a budget and shows units over it; a unit lookup ignores the budget anyway.
 const budgetProblem = (name: string, args: Record<string, unknown>) =>
@@ -1838,9 +1832,8 @@ const budgetProblem = (name: string, args: Record<string, unknown>) =>
   !isAbsent(args.budgetCurrency) &&
   isAbsent(args.minPrice) &&
   isAbsent(args.maxPrice) &&
-  isAbsent(args.budgetText) &&
   isAbsent(args.unit)
-    ? 'ERROR: budget amount missing. budgetCurrency was sent without an amount; pass the budget as budgetText, for example {"budgetText":"AED 120k yearly"}, or leave budgetCurrency out when the customer gave no amount.'
+    ? 'ERROR: budget amount missing. budgetCurrency was sent without an amount; pass the budget as maxPrice or minPrice, for example {"maxPrice":120000,"budgetCurrency":"AED","budgetPeriod":"year"}, or leave budgetCurrency out when the customer gave no amount.'
     : '';
 
 const isAbsent = (v: unknown) =>
@@ -2047,7 +2040,6 @@ export interface ToolOutcome {
 
 export interface PhotoContext {
   shown: ShownUnit[];
-  withdrawn: (unit: Unit) => boolean;
   language?: OptLanguage;
 }
 
@@ -2058,7 +2050,7 @@ export async function executeTool(
   userId: string,
   repo: WhatsappAiRepositoryService,
   fallbackCurrency: string,
-  photos: PhotoContext = { shown: [], withdrawn: () => false },
+  photos: PhotoContext = { shown: [] },
 ): Promise<ToolOutcome> {
   if (name === 'send_property_photos') {
     return photoOutcome(args, companyId, repo, photos);

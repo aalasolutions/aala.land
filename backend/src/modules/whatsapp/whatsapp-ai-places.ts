@@ -646,14 +646,10 @@ export function confidentPlace(index: PlaceIndex, text: string): boolean {
   );
 }
 
-// Words that mark the number after them as a unit; the rest of UNIT_WORDS can also be part of a name.
+// Words that mark the number after them as a unit.
 export const UNIT_MARKERS = wordList(
   'unit apt apartment flat یونٹ فلیٹ شقة وحدة الوحدة',
 );
-export const UNIT_WORDS = [
-  ...UNIT_MARKERS,
-  ...wordList('no villa house office shop plot ہاؤس گھر مکان فيلا منزل بيت'),
-];
 
 const wordsPattern = (words: string[]) =>
   `(?:(?:${[...words]
@@ -661,7 +657,6 @@ const wordsPattern = (words: string[]) =>
     .map(escapeRegExp)
     .join('|')})\\.?|#)`;
 
-export const UNIT_WORD_PATTERN = wordsPattern(UNIT_WORDS);
 const MARKER_PATTERN = wordsPattern(UNIT_MARKERS);
 const SENT_PATTERN = wordsPattern([...UNIT_MARKERS, 'no']);
 
