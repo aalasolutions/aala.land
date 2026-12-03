@@ -350,22 +350,23 @@ describe('WhatsappAiPromptBuilderService', () => {
       );
     });
 
-    it('leaves stop and hand-off lines to code and drops the removed fixed lines', () => {
-      expect(RULES_BLOCK).toMatch(
-        /Stop confirmations and hand-offs to the team are sent by code/,
-      );
+    it('leaves stop lines to code and drops the removed fixed lines', () => {
+      expect(RULES_BLOCK).toMatch(/Stop confirmations are sent by code/);
       expect(RULES_BLOCK).toMatch(/never say anyone will contact the customer/);
       expect(RULES_BLOCK).not.toMatch(
         /safety repl|payment warning|declines are sent|helpline/i,
       );
     });
 
-    it('forbids narrating an action no tool took and reads a listed viewing ask as a viewing', () => {
+    it('forbids narrating an action no tool took and asks before a hand-off', () => {
       expect(RULES_BLOCK).toMatch(
         /say you are checking, searching or arranging something your tools did not do in this turn;/,
       );
       expect(RULES_BLOCK).toMatch(
-        /is asking for a viewing even inside a list of questions: call escalate_to_staff and answer the rest; never ask whether they want a viewing they already asked for\./,
+        /even inside a list of questions\), a person, a call, a booking or a hold, answer the rest and, as your only question, ask whether they would like to talk to our staff; do not call escalate_to_staff yet\./,
+      );
+      expect(RULES_BLOCK).toMatch(
+        /at once, without asking, for a complaint or an owner who has given area, type and expected price\./,
       );
     });
 

@@ -2,7 +2,7 @@
 <Woven::Popover @title="Columns" @placement="bottom" @align="end">
   <:trigger as |toggle|>
     <Woven::Button
-      @variant="ghost"
+      @variant="subtle"
       @size={{if @size @size "md"}}
       @icon="sliders-horizontal"
       @onClick={{toggle}}
@@ -10,9 +10,10 @@
     >Table options</Woven::Button>
   </:trigger>
   <:body>
-    <div class="flex col" data-test-data-table-columns>
+    <div class="data-table-options" data-test-data-table-columns>
       {{#each @columns key="key" as |option|}}
         <Woven::Checkbox
+          class="wu-dropdown-item"
           @label={{option.name}}
           @checked={{option.visible}}
           @onChange={{fn @onToggle option.key}}
@@ -20,16 +21,19 @@
         />
       {{/each}}
     </div>
-  </:body>
-  <:footer>
     {{#if @onReset}}
-      <Woven::Button
-        @variant="ghost"
-        @size="sm"
-        @icon="arrow-counter-clockwise"
-        @onClick={{@onReset}}
+      <hr class="wu-dropdown-separator" />
+      <button
+        type="button"
+        class="wu-dropdown-item"
         data-test-data-table-reset
-      >Reset columns</Woven::Button>
+        {{on "click" @onReset}}
+      >
+        <span class="wu-dropdown-icon" aria-hidden="true"><Woven::Icon
+            @icon="arrow-counter-clockwise"
+          /></span>
+        <span class="wu-dropdown-label">Reset columns</span>
+      </button>
     {{/if}}
-  </:footer>
+  </:body>
 </Woven::Popover>

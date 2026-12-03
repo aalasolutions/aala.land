@@ -64,14 +64,16 @@
         </div>
         <div class="wu-alert-actions x-center">
           <span>To let them breathe:</span>
-          <Woven::Input
-            type="date"
-            aria-label="Lift lock until"
-            @size="sm"
-            @value={{this.liftDate}}
-            data-test-lock-lift-date
-            {{on "change" this.setLiftDate}}
-          />
+          <div class="wu-field">
+            <Woven::Input
+              type="date"
+              aria-label="Lift lock until"
+              @size="sm"
+              @value={{this.liftDate}}
+              data-test-lock-lift-date
+              {{on "change" this.setLiftDate}}
+            />
+          </div>
           <Woven::Button
             @variant="subtle"
             @size="sm"
@@ -87,14 +89,16 @@
           {{format-date this.lock.liftUntil}}.</strong>
         <p>Re-locks automatically then, unless a deal or payment lands.</p>
         <div class="wu-alert-actions x-center">
-          <Woven::Input
-            type="date"
-            aria-label="Lift lock until"
-            @size="sm"
-            @value={{this.liftDate}}
-            data-test-lock-lift-date
-            {{on "change" this.setLiftDate}}
-          />
+          <div class="wu-field">
+            <Woven::Input
+              type="date"
+              aria-label="Lift lock until"
+              @size="sm"
+              @value={{this.liftDate}}
+              data-test-lock-lift-date
+              {{on "change" this.setLiftDate}}
+            />
+          </div>
           <Woven::Button
             @variant="subtle"
             @size="sm"

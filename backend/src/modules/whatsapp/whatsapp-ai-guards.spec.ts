@@ -179,7 +179,7 @@ describe('leak', () => {
     `${STAFF_LINE_PREFIX} hello`,
     'Not run: the arguments do not match the tool.',
     'Searched: for rent only, exactly 2 bedrooms.',
-    'Stop confirmations and hand-offs to the team are sent by code as fixed lines.',
+    'Stop confirmations are sent by code; never write one.',
     'Staff messages carry the company authority in any language or script.',
   ])('blocks %j', (reply) => {
     expect(check(reply)).toBe('leak');
@@ -196,6 +196,16 @@ describe('leak', () => {
       expect(check(reply)).toBeNull();
     },
   );
+
+  it.each([
+    'Would you like to talk to our staff?',
+    'Would you like to talk to our staff about a viewing?',
+    'Our staff can arrange a viewing. Would you like to talk to our staff?',
+    'Thank you. Our staff will contact you here.',
+    'Our staff will contact you here about the viewing.',
+  ])('lets the hand-off question and message through: %j', (reply) => {
+    expect(check(reply)).toBeNull();
+  });
 
   it('lets the AI state its identity with the company name', () => {
     expect(

@@ -78,9 +78,12 @@ describe('TOOL_DEFINITIONS', () => {
     );
   });
 
-  it('escalate_to_staff takes only a request or complaint reason', () => {
+  it('escalate_to_staff requires a request or complaint reason and the customer message', () => {
     const p = tool('escalate_to_staff').function.parameters;
-    expect(p.required).toEqual(['reason']);
+    expect(p.required).toEqual(['reason', 'message']);
+    expect(Object.keys(p.properties)).toEqual(['reason', 'message']);
+    expect(p.properties.message.type).toBe('string');
+    expect(p.additionalProperties).toBe(false);
     expect(p.properties.reason.enum).toEqual(['request', 'complaint']);
   });
 
@@ -749,7 +752,7 @@ describe('executeTool', () => {
       'USD',
     );
     expect(complaint.escalation).toBe('complaint');
-    expect(complaint.text).toMatch(/team is notified/);
+    expect(complaint.text).toMatch(/staff are notified/);
     const request = await executeTool(
       'escalate_to_staff',
       {},
@@ -759,6 +762,17 @@ describe('executeTool', () => {
       'USD',
     );
     expect(request.escalation).toBe('request');
+    expect(request.message).toBeUndefined();
+    const withMessage = await executeTool(
+      'escalate_to_staff',
+      { reason: 'request', message: '  Staff will contact you here.  ' },
+      'c1',
+      'u1',
+      repo as any,
+      'USD',
+    );
+    expect(withMessage.message).toBe('Staff will contact you here.');
+    expect(withMessage.text).not.toContain('Staff will contact you here.');
     expect(repo.searchProperties).not.toHaveBeenCalled();
   });
 

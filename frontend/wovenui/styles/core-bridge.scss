@@ -6,7 +6,7 @@
 // library. A consuming app that themes core itself should not @use this.
 @use "./common/var" as *;
 
-// Core's base layer hardcodes 700 on headings, and browsers default b/strong/th
+// Core's base layer hardcodes 700 on headings, and browsers default b/strong
 // to bold. All follow the kit's weight scale instead.
 h1,
 h2,
@@ -19,10 +19,6 @@ strong {
   font-weight: wu-font-weight(bold);
 }
 
-th {
-  font-weight: wu-font-weight(normal);
-}
-
 // Same layer as core's base so kit components (@layer components) override; :is() keeps core's specificity so source order decides.
 @layer base {
   // Upstream override (@wovenui/core/base): button min-height control-height md to auto, kit components size their own controls.
@@ -33,10 +29,5 @@ th {
     input[type="reset"]
   ) {
     min-height: auto;
-  }
-
-  // Upstream override (@wovenui/core/base): single-line input and select height control-height md to auto, kit components size their own controls.
-  :is(input, select) {
-    height: auto;
   }
 }

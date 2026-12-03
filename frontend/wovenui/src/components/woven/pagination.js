@@ -28,8 +28,7 @@ export default class WovenPaginationComponent extends Component {
   }
 
   get classes() {
-    const kitSize = SIZE_MAP[this.size];
-    return kitSize ? `wu-pagination ${kitSize}` : 'wu-pagination';
+    return `wu-pagination ${SIZE_MAP[this.size] ?? 'sm'}`;
   }
 
   get page() {

@@ -143,7 +143,12 @@
       aria-label="Layout"
       data-test-browse-layout
     />
-    <Woven::BtnGroup @attached={{true}} role="group" aria-label="Sort by">
+    <Woven::BtnGroup
+      @attached={{true}}
+      class="browse-sort"
+      role="group"
+      aria-label="Sort by"
+    >
       <Woven::Dropdown
         id="browse-sort-field"
         @align="end"

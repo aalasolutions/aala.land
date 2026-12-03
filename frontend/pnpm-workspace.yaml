@@ -6,8 +6,8 @@ allowBuilds:
   core-js: false
 
 minimumReleaseAgeExclude:
-  - '@wovenui/core@2.4.0 || 2.5.0'
-  - '@wovenui/components@1.2.0 || 1.3.0'
+  - '@wovenui/core@2.5.0 || 2.6.0'
+  - '@wovenui/components@1.3.0 || 1.4.1'
 
 overrides:
   ember-cli-htmlbars: ^7.0.1

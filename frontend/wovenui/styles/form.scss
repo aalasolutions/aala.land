@@ -35,24 +35,6 @@
   }
 }
 
-// Upstream override (@wovenui/components/input): browser file button with inherited font to the plain button look.
-.wu-input[type="file"]::file-selector-button {
-  min-block-size: var(--wu-control-height-sm);
-  padding-inline: var(--wu-control-padding-inline-sm);
-  border: var(--wu-border-width-1) solid var(--wu-border-strong);
-  border-radius: var(--wu-radius-md);
-  background: var(--wu-bg-surface);
-  color: var(--wu-text-regular);
-  font-size: var(--wu-font-size-sm);
-  font-weight: var(--wu-font-weight-medium);
-  cursor: pointer;
-}
-
-.wu-input[type="file"]:hover::file-selector-button {
-  border-color: var(--wu-border-control);
-  background: var(--wu-bg-hover);
-}
-
 $wu-row-min-column-width: 10rem;
 
 // Auto-fitting row of filter controls; column count follows the viewport.
@@ -79,11 +61,6 @@ $wu-row-min-column-width: 10rem;
 // Upstream override (@wovenui/components/field): live field reserved message line to none in filter rows and toolbars, they show no messages.
 :is(.wu-filter-row, .wu-toolbar) > .wu-field.live::after {
   content: none;
-}
-
-// Upstream override (@wovenui/components/field): hidden label keeps its line to absolute in a toolbar, the control lines up with its neighbors.
-.wu-toolbar > .wu-field > .wu-field-label.visually-hidden {
-  position: absolute;
 }
 
 // Row of checkboxes or radios. The gap between options is deliberately much

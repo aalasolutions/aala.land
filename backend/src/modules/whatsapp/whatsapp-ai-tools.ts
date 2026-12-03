@@ -312,7 +312,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     function: {
       name: 'escalate_to_staff',
       description:
-        'Hand this chat to the company team: they are notified and code tells the customer. Call it only when the customer explicitly asks for a person, agent or callback, a viewing, a booking or a hold; when an owner has given the area, type and expected price of a property to list; or for a real complaint: bad service, a failed repair, a missed viewing, a rude person, being overcharged, or wrong information from you. Never for a price opinion or haggling, a language switch, a search, small talk, an off-topic ask, a greeting, or a question about why a person is involved.',
+        'Hand this chat to staff and pause your replies. Call it when you asked and they say yes to our staff; at once when an owner has given the area, type and expected price of a property to list, or for a real complaint: bad service, a failed repair, a missed viewing, a rude person, being overcharged, or wrong information from you. Never for a first request for a viewing, call or person, a price opinion, haggling, a language switch, a search, small talk, an off-topic ask or a greeting.',
       parameters: {
         type: 'object',
         properties: {
@@ -320,10 +320,15 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
             type: 'string',
             enum: ['request', 'complaint'],
             description:
-              'request: a person, callback, viewing, booking or hold, or an owner listing a property; complaint: a real grievance.',
+              'request: a yes, or an owner listing a property; complaint: a grievance.',
+          },
+          message: {
+            type: 'string',
+            description:
+              'For a request, the whole reply in their language and script: say staff will contact them here; never when, no question, no agreed time, price or booking.',
           },
         },
-        required: ['reason'],
+        required: ['reason', 'message'],
         additionalProperties: false,
       },
     },
@@ -448,8 +453,12 @@ async function photoOutcome(
   };
 }
 
-const ESCALATED_RESULT =
-  'Done: the team is notified and code adds a line telling the customer. Never promise contact or say the team was told yourself; answer the rest of the message.';
+const ESCALATED_RESULTS: Record<HandoffReason, string> = {
+  request:
+    'Done: staff are notified and the customer gets your message, not the text you write now. Write one short sentence on anything else they asked. Never promise contact or say staff were told.',
+  complaint:
+    'Done: staff are notified and code adds a line telling the customer. Never promise contact or say staff were told yourself; answer the rest of the message.',
+};
 
 // A currency no listing can be priced in: its code when it looks like one, otherwise "other".
 const foreignCurrency = (value: unknown): string | undefined => {
@@ -2035,6 +2044,7 @@ export interface ToolOutcome {
   text: string;
   listings?: Listing[];
   escalation?: HandoffReason;
+  message?: string;
   photos?: PhotoSend;
 }
 
@@ -2077,7 +2087,12 @@ export async function executeTool(
       args.reason.trim().toLowerCase() === 'complaint'
         ? 'complaint'
         : 'request';
-    return { text: ESCALATED_RESULT, escalation: reason };
+    const message = typeof args.message === 'string' ? args.message.trim() : '';
+    return {
+      text: ESCALATED_RESULTS[reason],
+      escalation: reason,
+      ...(message && { message }),
+    };
   }
   return { text: 'Unknown tool.' };
 }

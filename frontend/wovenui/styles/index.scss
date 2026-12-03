@@ -14,7 +14,6 @@
 // Components
 @use "./accordion" as accordion-parts;
 @use "./breadcrumb" as breadcrumb-parts;
-@use "./button" as button-parts;
 @use "./code-block";
 @use "./core-bridge";
 @use "./data-table";
@@ -24,13 +23,10 @@
 @use "./list-page";
 @use "./segmented";
 @use "./pagination" as pagination-parts;
-@use "./sidebar" as sidebar-parts;
 @use "./table" as table-parts;
 @use "./table-section";
 @use "./tooltip";
 
-// Logical-direction utilities filling a gap in core. Last, so they win over a
-// component's own alignment when applied directly to it.
 @use "./utilities";
 
 // Box-shadow focus rings vanish in forced colors; fall back to a system outline.

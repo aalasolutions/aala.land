@@ -26,12 +26,11 @@
     />
     <FiltersButton @count={{this.activeFilterCount}}>
       <div class="flex col gap-4">
-        <div class="flex gap-3 wrap">
+        <div class="wu-field">
           <Woven::Input
             type="text"
             autocomplete="off"
             placeholder="Search tenant, unit number, registration ref..."
-            class="grow"
             value={{this.search}}
             {{on "input" (fn this.updateFilter "search")}}
             data-test-leases-search

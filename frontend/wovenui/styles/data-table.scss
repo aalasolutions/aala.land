@@ -1,6 +1,7 @@
 // DataTable: ember-table markup on the kit wu-table. Only what the kit has no part for lives here.
 @use "./mixins/bem" as *;
 @use "./common/var" as *;
+@use "@wovenui/core/mixins" as woven;
 
 // Outer outline without lines between columns; the kit's bordered adds both.
 .data-table {
@@ -15,21 +16,11 @@
   min-inline-size: 0;
 }
 
-// Upstream override (@wovenui/components/table): header with no fill, or bg-surface when sticky, to bg-alternate, ember-table keeps every header sticky.
-.data-table thead th,
-.data-table .wu-table.sticky-header > thead th {
-  background-color: var(--wu-table--Background, var(--wu-bg-alternate));
-}
-
 // Pinned cells: opaque fill with the kit row tint (hover, selected) laid over it.
 .data-table :is(th, td):is(.is-fixed-left, .is-fixed-right) {
   background:
     linear-gradient(var(--wu-kit-table-tint, transparent), var(--wu-kit-table-tint, transparent)),
     var(--wu-table--Background, var(--wu-bg-surface));
-}
-
-.data-table thead th:is(.is-fixed-left, .is-fixed-right) {
-  background: var(--wu-table--Background, var(--wu-bg-alternate));
 }
 
 // Edge shadow on the side where the other columns scroll under the pinned ones. The table stays LTR, so the sides are physical.
@@ -271,13 +262,6 @@ $pinned-edge-left: wu-space(2) 0 wu-space(2) calc(-1 * #{wu-space(2)}) #{$pinned
   min-inline-size: 0;
 }
 
-// Upstream override (@wovenui/components/table): cell padding-block space-3 to space-1 with editors, buttons or badges, taller than a text line, the row keeps text height.
-.data-table td:has(.data-table__editor),
-.data-table td:has(.wu-btn),
-.data-table td:has(.wu-badge) {
-  padding-block: wu-space(1);
-}
-
 // Form controls do not inherit text-align, so a numeric column's number
 // editor is aligned explicitly to match the cell it replaces.
 .data-table td.wu-table-num .data-table__editor input {
@@ -305,6 +289,37 @@ $pinned-edge-left: wu-space(2) 0 wu-space(2) calc(-1 * #{wu-space(2)}) #{$pinned
   display: flex;
   justify-content: flex-end;
   margin-block-end: wu-space(2);
+}
+
+// Options menu: a popover with the kit dropdown's menu padding, heading and rows.
+.wu-popover:has(.data-table-options) {
+  min-inline-size: 10rem;
+  padding: woven.token(space-1);
+
+  .wu-popover-title {
+    margin: 0;
+    padding-block: woven.token(space-2) woven.token(space-1);
+    padding-inline: woven.token(space-3);
+    color: woven.token(text-muted);
+    font-size: woven.token(font-size-xs);
+  }
+}
+
+// Scrolls on its own so the heading and Reset columns stay in view.
+.data-table-options {
+  max-block-size: min(20rem, 50dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+
+  .wu-checkbox-input {
+    margin-block-start: 0;
+  }
+
+  .wu-checkbox-label {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 // Truncated in the cell itself: flex would drop it out of the table formatting context.

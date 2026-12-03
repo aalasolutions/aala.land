@@ -88,11 +88,11 @@ importers:
         specifier: ^7.1.0
         version: 7.1.0(@babel/core@7.29.13(supports-color@10.2.2))(rollup@4.63.4)(supports-color@10.2.2)
       '@wovenui/components':
-        specifier: ^1.3.0
-        version: 1.3.0(@wovenui/core@2.5.0(sass@1.97.2))(sass@1.97.2)
+        specifier: ^1.4.1
+        version: 1.4.1(@wovenui/core@2.6.0(sass@1.97.2))(sass@1.97.2)
       '@wovenui/core':
-        specifier: ^2.5.0
-        version: 2.5.0(sass@1.97.2)
+        specifier: ^2.6.0
+        version: 2.6.0(sass@1.97.2)
       babel-plugin-ember-template-compilation:
         specifier: ^4.0.1
         version: 4.0.1
@@ -1961,15 +1961,15 @@ packages:
   '@webassemblyjs/wast-printer@1.14.1':
     resolution: {integrity: sha512-kPSSXE6De1XOR820C90RIo2ogvZG+c3KiHzqUoO/F34Y2shGzesfqv7o57xrxovZJH/MetF5UjroJ/R/3isoiw==}
 
-  '@wovenui/components@1.3.0':
-    resolution: {integrity: sha512-Y+0a/PtilEiMoKIOnI3ZzB98NyR8DdDo0UfWKY1QXdk1Tngey1gQzaY/w/BU6YbJ+qzxJWuoEvRnIbrQjFfbvw==}
+  '@wovenui/components@1.4.1':
+    resolution: {integrity: sha512-kK7Ki/ynEhLp2UZjFX82DHwY0iSRducIOwhCoiZw4AO6z5N4/m1eAOGmCD+/VqSJs3ntiZf9maiYSRgBMp/vyA==}
     engines: {node: '>=14.0.0'}
     peerDependencies:
       '@wovenui/core': ^2.5.0
       sass: '>=1.79.0 <2'
 
-  '@wovenui/core@2.5.0':
-    resolution: {integrity: sha512-arKk9AOrb/emgSG4JMiY1cQSWl8eEhRgSebWhftZSEtRe2Tv/2/ZzAaf8BXJ/TJ6SxIWgKf/Rk/KNtR5mYgthQ==}
+  '@wovenui/core@2.6.0':
+    resolution: {integrity: sha512-0xvJa8HiN4ua9PvyvibATkedPVpTjjCQcUxOf80Hl08ViUz9TH/ExmvlnjWEIChYN/N/ocz+Yzz84mIldouq6g==}
     engines: {node: '>=14.0.0'}
     peerDependencies:
       sass: '>=1.79.0 <2'
@@ -9110,12 +9110,12 @@ snapshots:
       '@webassemblyjs/ast': 1.14.1
       '@xtuc/long': 4.2.2
 
-  '@wovenui/components@1.3.0(@wovenui/core@2.5.0(sass@1.97.2))(sass@1.97.2)':
+  '@wovenui/components@1.4.1(@wovenui/core@2.6.0(sass@1.97.2))(sass@1.97.2)':
     dependencies:
-      '@wovenui/core': 2.5.0(sass@1.97.2)
+      '@wovenui/core': 2.6.0(sass@1.97.2)
       sass: 1.97.2
 
-  '@wovenui/core@2.5.0(sass@1.97.2)':
+  '@wovenui/core@2.6.0(sass@1.97.2)':
     dependencies:
       sass: 1.97.2
 

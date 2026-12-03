@@ -1,6 +1,18 @@
 // Collection schedule: one table, grouped by due period.
 @use "@wovenui/ember/styles/common/var" as *;
 
+// Same outline as a data table.
+.cheque-schedule {
+  overflow: hidden;
+  border: 1px solid var(--wu-border-regular);
+  border-radius: wu-radius(md);
+
+  // The wrapper clips, so the focus ring sits inside.
+  > .wu-table-scroll:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
 .cheque-schedule__group td {
   padding-block-start: wu-space(5);
   border-block-end-width: 2px;

@@ -84,7 +84,7 @@ export default class WovenPaginationController extends Controller {
     { name: '@perPage', type: 'number', default: '50', description: 'Rows per page. @limit is accepted as an alias and is what the app\'s paginated controllers pass.' },
     { name: '@total', type: 'number', default: '0', description: 'Total row count; drives the page list and the status text.' },
     { name: '@perPageOptions', type: 'array', default: '[50, 100, 250]', description: 'Choices in the per-page select.' },
-    { name: '@size', type: '"xs" | "sm" | "lg"', default: '', description: 'Kit sm or lg modifier on the nav and the page size select; xs renders sm. Omit for the kit default size.' },
+    { name: '@size', type: '"xs" | "sm" | "lg"', default: '"sm"', description: 'Kit sm or lg modifier on the nav and the page size select; xs renders sm.' },
     { name: '@sm', type: 'boolean', default: 'false', description: 'Older spelling of @size="sm"; @size wins when both are set.' },
   ];
 

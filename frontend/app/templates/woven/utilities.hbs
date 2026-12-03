@@ -1,16 +1,15 @@
 <WovenDocs::Page
   @id="utilities"
   @title="Utilities"
-  @subtitle="Logical-direction classes that fill the one gap in core."
+  @subtitle="Logical-direction classes from core, plus the kit's mirror class."
   @components="utilities.scss"
 >
   <WovenDocs::Section @title="Overview" @id="overview">
     <p class="woven-doc__intro">
-      Core ships physical alignment and margin utilities (text-left, ml-*),
-      which pin to the viewport rather than the reading direction under RTL.
-      The kit adds the logical equivalents and nothing more. Use these in
-      new markup; every other utility comes from core unchanged. Switch the
-      page to RTL while reading this page to see each one mirror.
+      Core ships logical alignment, margin and padding classes that follow the
+      reading direction. The kit adds only flip-rtl, a mirror class for glyphs.
+      Use these in new markup instead of text-left or ml-*. Switch the page to
+      RTL while reading this page to see each one mirror.
     </p>
   </WovenDocs::Section>
 
@@ -19,7 +18,7 @@
       <li class="wu-list-item"><span>Logical text alignment.</span></li>
       <li class="wu-list-item"><span>Inline-start and inline-end margin and padding on the core spacing scale.</span></li>
       <li class="wu-list-item"><span>A mirror class for glyphs that the font does not bidi-mirror.</span></li>
-      <li class="wu-list-item"><span>Loaded last, so a utility on a component wins over the component's own alignment.</span></li>
+      <li class="wu-list-item"><span>Unlayered, so a utility wins over a kit component's own alignment.</span></li>
     </ul>
   </WovenDocs::Section>
 

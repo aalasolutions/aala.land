@@ -186,9 +186,9 @@ this.notifications.remove(id);`,
   integrationRows = [
     { name: 'Nearest dialog layer', signature: 'layer.elementFor(trigger)', description: 'An overlay renders into the layer of the open dialog that contains its trigger, else the body layer, resolved when it opens.' },
     { name: 'Kit script not loaded', signature: '@wovenui/components/js', description: 'Components own state and set aria-selected, aria-current, aria-expanded, hidden and open themselves; two owners of one attribute fight.' },
-    { name: 'Resets in @layer base', signature: 'core-bridge.scss', description: 'Resets for raw button, input and select sit in the layer core uses for its base, so kit components in @layer components override them.' },
+    { name: 'Resets in @layer base', signature: 'core-bridge.scss', description: 'The raw button reset sits in the layer core uses for its base, so kit components in @layer components override it.' },
     { name: 'Bundle entry', signature: '@use "@wovenui/components" with ($components: ...)', description: 'wovenui/styles/index.scss loads the kit bundle once with unused components switched off; never mix it with per-component entries.' },
-    { name: 'hidden on a kit part', signature: '[hidden] { display: none }', description: 'Added per part when a wrapper drives a kit part that sets display with the hidden attribute.' },
+    { name: 'hidden on a kit part', signature: '[hidden] { display: none !important }', description: 'Core base hides every [hidden] element except hidden="until-found", so no display rule can show one.' },
     { name: 'Menus close after item handlers', signature: 'Woven::Dropdown <:menu>', description: 'The menu closes on bubbling after the item\'s own click handlers, so a LinkTo item still navigates.' },
   ];
 

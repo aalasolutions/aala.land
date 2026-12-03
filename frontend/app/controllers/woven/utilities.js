@@ -35,7 +35,7 @@ export default class WovenUtilitiesController extends Controller {
   };
 
   classRows = [
-    { name: 'text-start', description: 'text-align: start. Core ships only physical text-left and text-right.' },
+    { name: 'text-start', description: 'text-align: start.' },
     { name: 'text-end', description: 'text-align: end.' },
     { name: 'ms-{n} / me-{n}', description: 'margin-inline-start / margin-inline-end on the spacing scale.' },
     { name: 'ps-{n} / pe-{n}', description: 'padding-inline-start / padding-inline-end on the spacing scale.' },

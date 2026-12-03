@@ -1,11 +1,5 @@
 @use "./common/var" as *;
 
-// Upstream override (@wovenui/components/table): semibold header on no fill to regular weight on bg-alternate, matches the data table header.
-.wu-table > thead th {
-  font-weight: wu-font-weight(normal);
-  background-color: var(--wu-table--Background, var(--wu-bg-alternate));
-}
-
 .wu-table td {
   // Upstream override (@wovenui/components/badge): medium weight to regular in table cells, text in tables stays regular.
   .wu-badge {

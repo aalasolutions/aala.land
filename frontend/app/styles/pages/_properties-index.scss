@@ -8,6 +8,20 @@
   opacity: 0.55;
 }
 
+// The kit joins direct child buttons only; both sort controls sit in wrappers.
+.browse-sort > * {
+  &:not(:last-child) > * {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  &:last-child > * {
+    border-inline-start-width: 0;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+  }
+}
+
 // Columns follow the width the sidebar leaves: tiles of at least 17.5rem, at most five per row.
 .browse-unit-grid {
   --browse-grid-gap: #{wu-space(6)};
