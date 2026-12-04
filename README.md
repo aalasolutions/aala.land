@@ -198,4 +198,6 @@ AALA.LAND is **source-available** under a custom license. See [LICENSE](LICENSE)
 
 This is not an OSI-approved open source license. It is a source-available license that permits free internal business use while restricting commercial redistribution.
 
+City data from [GeoNames](https://www.geonames.org/) is under CC BY 4.0; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 Copyright (c) 2026 [AALA IT Solutions](https://aalasolutions.com). All rights reserved.

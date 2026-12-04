@@ -1,4 +1,5 @@
 import { COUNTRY_NAMES, getRegionByCode } from '@shared/constants/regions';
+import { trigrams } from '@shared/utils/trigram.util';
 import { normalizeDigits } from './whatsapp-ai-filter';
 
 // One row per company building and listing type, as read for place matching and inventory.
@@ -167,16 +168,8 @@ const skeletonOf = (words: string[]) =>
     .replace(/[aeiouyw]/g, '')
     .replace(/(.)\1+/g, '$1');
 
-const trigrams = (text: string): Set<string> => {
-  const out = new Set<string>();
-  for (const word of text.split(' ')) {
-    const padded = `  ${word} `;
-    for (let i = 0; word && i + 3 <= padded.length; i++) {
-      out.add(padded.slice(i, i + 3));
-    }
-  }
-  return out;
-};
+const textTrigrams = (text: string): Set<string> =>
+  trigrams(text.split(' ').filter(Boolean));
 
 const setSimilarity = (a: Set<string>, b: Set<string>) => {
   if (!a.size || !b.size) return 0;
@@ -188,7 +181,7 @@ const setSimilarity = (a: Set<string>, b: Set<string>) => {
 
 // The pg_trgm similarity() of two lowercase texts.
 export const trigramSimilarity = (a: string, b: string): number =>
-  setSimilarity(trigrams(a), trigrams(b));
+  setSimilarity(textTrigrams(a), textTrigrams(b));
 
 const IDENTIFIER = /^(\d+|\p{L})$/u;
 const isId = (w: string) => IDENTIFIER.test(w);
@@ -218,8 +211,8 @@ const form = (words: string[], script: boolean, weight: number): Form => {
     script ? words.filter((w) => !GENERIC_WORDS.has(w)) : words,
   );
   return {
-    grams: trigrams(words.join(' ')),
-    skel: skel.length >= 2 ? trigrams(skel) : undefined,
+    grams: textTrigrams(words.join(' ')),
+    skel: skel.length >= 2 ? textTrigrams(skel) : undefined,
     sure: script || !/[aeiou]/.test(words.join('')),
     long: skel.length >= 3,
     weight,

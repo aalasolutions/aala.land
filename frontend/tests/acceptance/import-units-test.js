@@ -118,7 +118,9 @@ module('Acceptance | import units', function (hooks) {
   });
 
   function csv() {
-    return new File(['City\nRiyadh'], 'units.csv', { type: 'text/csv' });
+    return new File(['Country,Region,City\nSA,Makkah,Riyadh'], 'units.csv', {
+      type: 'text/csv',
+    });
   }
 
   test('walks upload, confirm and result', async function (assert) {
@@ -129,8 +131,13 @@ module('Acceptance | import units', function (hooks) {
       .hasAttribute('data-test-import-step', 'upload');
     assert.dom('[data-test-import-units]').exists('frame renders');
     assert
+      .dom('[data-test-import-intro]')
+      .includesText(
+        'Each row needs a Country, Region, City, Locality, Asset, Unit Number and Sub Type. Country is the 2-letter country code',
+      );
+    assert
       .dom('[data-test-import-region-field]')
-      .doesNotExist('units take their region from the city');
+      .doesNotExist('units take their region from the file cells');
     assert.dom('[data-test-import-check]').isDisabled();
 
     await triggerEvent('[data-test-file-drop-input]', 'change', {

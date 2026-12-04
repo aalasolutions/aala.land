@@ -2,18 +2,25 @@ import Component from '@glimmer/component';
 import { tracked } from '@glimmer/tracking';
 import { action } from '@ember/object';
 import { service } from '@ember/service';
+import { cancelDebounce, debounceTask } from 'ember-lifeline';
 import { canImport, tierSentence } from 'land/utils/feature-gate';
 import { saveResponseAsFile } from 'land/utils/download';
+import { guidFor } from '@ember/object/internals';
 import { formatNumber } from 'land/helpers/format-number';
+import PlaceAnswers from 'land/utils/place-answers';
 
 export const IMPORT_ACCEPT = '.csv,.xlsx';
 export const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+export const RECHECK_DELAY_MS = 1000;
 
 const STATUS_TAGS = {
   error: { variant: 'danger', text: 'Error' },
   skip: { variant: 'warning', text: 'Skipped' },
   add: { variant: 'info', text: 'Note' },
 };
+
+const COUNTS_DESCRIPTION =
+  'Skipped rows already exist or repeat an earlier row in the file. Rows with errors are not imported; fix them in the file and upload it again later. A Reason column is not imported.';
 
 const rowCount = (count) => formatNumber([count], { unit: 'row' });
 
@@ -31,12 +38,16 @@ export default class DataTransferImportWizardComponent extends Component {
   @tracked plan = null;
   @tracked result = null;
   @tracked busy = false;
+  @tracked rechecking = false;
+  @tracked uploadError = null;
 
+  placeAnswers = new PlaceAnswers();
   accept = IMPORT_ACCEPT;
   maxBytes = IMPORT_MAX_BYTES;
   lockedTitle = tierSentence('import');
-  // Bumped by reset so a response from a cleared wizard is dropped.
+  // Bumped when the wizard, file or region changes, so a response for the old one is dropped.
   requestSeq = 0;
+  statusId = `import-status-${guidFor(this)}`;
 
   get entity() {
     return this.args.entity;
@@ -45,7 +56,33 @@ export default class DataTransferImportWizardComponent extends Component {
   get confirmTitle() {
     const { willAdd, willSkip, failed } = this.plan;
     const errors = failed === 1 ? 'has an error' : 'have errors';
-    return `Will add ${rowCount(willAdd)}, skip ${rowCount(willSkip)}, and ${rowCount(failed)} ${errors}`;
+    const upTo = this.waitingRows ? 'up to ' : '';
+    return `Will add ${upTo}${rowCount(willAdd)}, skip ${rowCount(willSkip)}, and ${rowCount(failed)} ${errors}`;
+  }
+
+  get confirmDescription() {
+    const { waitingRows } = this;
+    if (!waitingRows) return COUNTS_DESCRIPTION;
+    const wait = waitingRows === 1 ? 'row waits' : 'rows wait';
+    return `${formatNumber([waitingRows])} ${wait} for your answers below and may turn out to be skipped. ${COUNTS_DESCRIPTION}`;
+  }
+
+  get waitingRows() {
+    return this.plan?.waitingRows ?? 0;
+  }
+
+  // Why Import is off, or that the names are settled.
+  get placeStatus() {
+    if (this.uploadError) return 'Check the file again to import.';
+    const { unanswered, outdated, questions } = this.placeAnswers;
+    if (unanswered) {
+      return `Answer ${formatNumber([unanswered], { unit: 'more name', plural: 'more names' })} to import.`;
+    }
+    if (outdated || this.rechecking) {
+      return 'Checking the file with your answers.';
+    }
+    if (!this.plan.willAdd) return 'There are no rows to import.';
+    return questions.length ? 'All names are answered.' : '';
   }
 
   get resultTitle() {
@@ -67,7 +104,7 @@ export default class DataTransferImportWizardComponent extends Component {
       { name: 'Row', valuePath: 'row', width: 70 },
       { name: 'Status', valuePath: 'status', width: 110 },
       { name: 'Column', valuePath: 'column', width: 130 },
-      { name: 'Reason', valuePath: 'reason', width: 280 },
+      { name: 'Reason', valuePath: 'reason', width: 400 },
       ...(this.args.valueColumns ?? []).map((column) => ({
         ...column,
         valuePath: `cells.${column.valuePath}`,
@@ -117,7 +154,14 @@ export default class DataTransferImportWizardComponent extends Component {
   }
 
   get canConfirm() {
-    return (this.plan?.willAdd ?? 0) > 0 && !this.busy;
+    return (
+      (this.plan?.willAdd ?? 0) > 0 &&
+      !this.busy &&
+      !this.placeAnswers.unanswered &&
+      !this.placeAnswers.outdated &&
+      !this.rechecking &&
+      !this.uploadError
+    );
   }
 
   // Error rows only: skipped rows are not failures and noted rows import.
@@ -155,7 +199,7 @@ export default class DataTransferImportWizardComponent extends Component {
         ...column,
         valuePath: `cells.${column.valuePath}`,
       })),
-      { name: 'Reason', valuePath: 'reason', width: 280 },
+      { name: 'Reason', valuePath: 'reason', width: 400 },
     ];
   }
 
@@ -169,11 +213,18 @@ export default class DataTransferImportWizardComponent extends Component {
   getRowClass = (row) => (row?.status === 'skip' ? 'is-muted' : '');
 
   @action setFile(file) {
+    this.reset();
     this.file = file;
   }
 
   @action setRegion(value) {
+    this.dropRequest();
     this.regionCode = value ?? '';
+  }
+
+  dropRequest() {
+    this.requestSeq += 1;
+    this.busy = false;
   }
 
   @action async check() {
@@ -182,7 +233,7 @@ export default class DataTransferImportWizardComponent extends Component {
       this.dataTransfer.preview(this.entity, file, regionCode),
     );
     if (plan) {
-      this.plan = plan;
+      this.showPlan(plan);
       this.step = 'confirm';
     }
   }
@@ -190,12 +241,69 @@ export default class DataTransferImportWizardComponent extends Component {
   @action async confirm() {
     if (!this.canConfirm) return;
     const result = await this.sendUpload((file, regionCode) =>
-      this.dataTransfer.commit(this.entity, file, regionCode),
+      this.dataTransfer.commit(
+        this.entity,
+        file,
+        regionCode,
+        this.placeAnswers.answersToSend,
+      ),
     );
     if (result) {
       this.result = result;
       this.step = 'result';
     }
+  }
+
+  @action answer(questionId, choice) {
+    if (this.busy) return;
+    this.placeAnswers.answer(questionId, choice);
+    this.scheduleRecheck();
+  }
+
+  scheduleRecheck() {
+    debounceTask(this, 'recheck', RECHECK_DELAY_MS);
+  }
+
+  // One check at a time; answers given while it runs drop its response and schedule the next one.
+  async recheck() {
+    if (this.rechecking || this.busy) return;
+    const seq = ++this.requestSeq;
+    const { answers, answersToSend } = this.placeAnswers;
+    this.rechecking = true;
+    this.uploadError = null;
+    let plan = null;
+    let failure = null;
+    try {
+      plan = await this.dataTransfer.preview(
+        this.entity,
+        this.file,
+        this.regionCode || undefined,
+        answersToSend,
+      );
+    } catch (error) {
+      failure = error.message;
+    }
+    if (seq !== this.requestSeq || this.isDestroying) return;
+    this.rechecking = false;
+    if (answers !== this.placeAnswers.answers) {
+      this.scheduleRecheck();
+    } else if (failure) {
+      this.uploadError = failure;
+    } else {
+      this.showPlan(plan, answersToSend);
+    }
+  }
+
+  // The button leaves with the error, so focus moves to the status line first.
+  @action recheckNow() {
+    document.getElementById(this.statusId)?.focus();
+    this.recheck();
+  }
+
+  showPlan(plan, sent = []) {
+    this.plan = plan;
+    const unsent = this.placeAnswers.merge(plan.questions ?? [], sent);
+    if (unsent) this.scheduleRecheck();
   }
 
   // Runs one upload call; returns null when it failed or the wizard was reset meanwhile.
@@ -206,10 +314,19 @@ export default class DataTransferImportWizardComponent extends Component {
       const response = await send(this.file, this.regionCode || undefined);
       return seq === this.requestSeq ? response : null;
     } catch (error) {
-      if (seq === this.requestSeq) this.notifications.error(error.message);
+      if (seq === this.requestSeq) this.reportUploadError(error.message);
       return null;
     } finally {
       if (seq === this.requestSeq) this.busy = false;
+    }
+  }
+
+  // On the confirm screen of a file with places, a failed import offers a fresh check.
+  reportUploadError(message) {
+    if (this.args.places && this.step === 'confirm') {
+      this.uploadError = message;
+    } else {
+      this.notifications.error(message);
     }
   }
 
@@ -268,11 +385,14 @@ export default class DataTransferImportWizardComponent extends Component {
   }
 
   @action reset() {
-    this.requestSeq += 1;
+    this.dropRequest();
     this.step = 'upload';
     this.file = null;
     this.plan = null;
     this.result = null;
-    this.busy = false;
+    cancelDebounce(this, 'recheck');
+    this.placeAnswers.clear();
+    this.rechecking = false;
+    this.uploadError = null;
   }
 }

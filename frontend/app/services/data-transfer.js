@@ -28,12 +28,22 @@ export default class DataTransferService extends Service {
     return response;
   }
 
-  preview(entity, file, regionCode) {
-    return this.upload(`${this.base(entity)}/preview`, file, regionCode);
+  preview(entity, file, regionCode, answers) {
+    return this.upload(
+      `${this.base(entity)}/preview`,
+      file,
+      regionCode,
+      answers,
+    );
   }
 
-  commit(entity, file, regionCode) {
-    return this.upload(`${this.base(entity)}/commit`, file, regionCode);
+  commit(entity, file, regionCode, answers) {
+    return this.upload(
+      `${this.base(entity)}/commit`,
+      file,
+      regionCode,
+      answers,
+    );
   }
 
   async failedFile(entity, rows, format = 'csv') {
@@ -66,10 +76,11 @@ export default class DataTransferService extends Service {
     return response;
   }
 
-  async upload(url, file, regionCode) {
+  async upload(url, file, regionCode, answers) {
     const form = new FormData();
     form.append('file', file, file.name);
     if (regionCode) form.append('regionCode', regionCode);
+    if (answers?.length) form.append('answers', JSON.stringify(answers));
     const response = await this.auth.authorizedFetch(url, {
       method: 'POST',
       body: form,

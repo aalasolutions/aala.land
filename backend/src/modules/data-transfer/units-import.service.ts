@@ -4,7 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, DeepPartial, EntityManager, Repository } from 'typeorm';
 import { Company } from '../companies/entities/company.entity';
 import { Asset } from '../properties/entities/asset.entity';
 import { Unit } from '../properties/entities/unit.entity';
@@ -12,23 +12,32 @@ import {
   assetsCacheKey,
   companyPlacesCacheKey,
 } from '../properties/properties.service';
+import { City } from '../locations/entities/city.entity';
 import { Locality } from '../locations/entities/locality.entity';
-import { localitiesCacheKey } from '../locations/locations.service';
+import {
+  citiesCacheKey,
+  localitiesCacheKey,
+} from '../locations/locations.service';
 import { RedisService } from '../redis/redis.service';
 import { UnitImportRowDto } from '../properties/transfer/unit-import-row.dto';
 import {
   UNIT_COLUMNS,
   UNIT_EXPORT_ONLY_HEADERS,
+  UNIT_TEMPLATE_EXAMPLE,
 } from '../properties/transfer/unit.columns';
+import {
+  REGION_HEADER,
+  resolveUnitRegion,
+} from '../properties/transfer/unit-region';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/dto/query-audit-logs.dto';
 import { JwtUserPayload } from '@shared/interfaces/authenticated-request.interface';
+import { getRegionByCode, resolveRegions } from '@shared/constants/regions';
 import { withCompanyLock } from '@shared/utils/company-lock.util';
 import { normalizePhone, phoneDigitsSql } from '@shared/utils/contact.util';
 import {
+  isDeadlock,
   isUniqueViolation,
-  normalizedNameSql,
-  sanitizeName,
 } from '@shared/utils/name-normalization.util';
 import { readRows } from '@shared/spreadsheet/spreadsheet-reader';
 import {
@@ -36,13 +45,30 @@ import {
   FIRST_DATA_ROW,
   IMPORT_CHUNK,
   IMPORT_MAX_ROWS,
+  importIgnoredHeaders,
   summarize,
   toCommitResult,
   typeRows,
+  unique,
   type ImportPlan,
   type PlannedRow,
   type TypedRow,
 } from './import-validation';
+import { placeKey, placeName } from './places/place-name';
+import {
+  NEW_PLACES_LISTED,
+  PLACE_LEVELS,
+  type GivenAnswer,
+  type NewPlaceList,
+  type PlaceLevel,
+  type PlacePlan,
+} from './places/place-plan';
+import {
+  placePath,
+  resolvePlaces,
+  type PlaceResolution,
+} from './places/place-resolver';
+import type { Place } from './places/suggestions';
 import { IMPORT_NO_FILE_MESSAGE, sniffImportFile } from './upload.util';
 import type {
   CommitNote,
@@ -62,19 +88,18 @@ interface ParsedUpload {
   typed: TypedRow<UnitImportRowDto>[];
 }
 
-// Ids fill in stage by stage; a missing locality or asset id means commit creates it.
 interface Decided {
   typed: TypedRow<UnitImportRowDto>;
   planned: PlannedRow;
-  cityId?: string;
-  localityId?: string;
-  assetId?: string;
+  region?: string;
+  asset?: Place;
   ownerId?: string;
   unitId?: string;
 }
 
 // Parents whose cached child lists go stale once the transaction commits.
 interface CreatedPlaces {
+  regionCodes: string[];
   cityIds: string[];
   localityIds: string[];
 }
@@ -87,10 +112,14 @@ interface OwnerKey {
 
 export const OWNER_NOT_FOUND_REASON =
   'Owner not found, unit imported without owner.';
-const CITY_NOT_FOUND_REASON = 'City not found.';
-const CITY_AMBIGUOUS_REASON = 'City is in more than one of your regions.';
+export const SAMPLE_ROW_REASON =
+  'This is the sample row. Replace it with your own data.';
 export const PLACE_TAKEN_MESSAGE =
-  'A locality or asset in this file was created by someone else while importing. Nothing was imported; check the file and try again.';
+  'A city, locality or asset in this file was created by someone else while importing. Nothing was imported; check the file and try again.';
+export const ANSWERS_STALE_MESSAGE =
+  'The places changed since this file was checked. Nothing was imported; check the file again.';
+export const ANSWERS_MISSING_MESSAGE =
+  'Some place names still need an answer. Nothing was imported; answer every question and try again.';
 
 @Injectable()
 export class UnitsImportService implements EntityImporter {
@@ -106,19 +135,23 @@ export class UnitsImportService implements EntityImporter {
     file: Express.Multer.File | undefined,
     user: JwtUserPayload,
     companyId: string,
+    _regionCode?: string,
+    answers?: GivenAnswer[],
   ): Promise<ImportPlan> {
     const context = await this.context(companyId, user);
     const upload = await this.parseUpload(file);
     if (upload.plan) return upload.plan;
-    const decided = await this.decide(
+    const { decided, resolution } = await this.decide(
       upload.typed,
       context,
       this.dataSource.manager,
+      answers,
     );
     return summarize(
       upload.fileName,
       [],
       decided.map((entry) => entry.planned),
+      placePlan(decided, resolution),
     );
   }
 
@@ -127,6 +160,8 @@ export class UnitsImportService implements EntityImporter {
     file: Express.Multer.File | undefined,
     user: JwtUserPayload,
     companyId: string,
+    _regionCode?: string,
+    answers?: GivenAnswer[],
   ): Promise<CommitResult> {
     const context = await this.context(companyId, user);
     const upload = await this.parseUpload(file);
@@ -135,7 +170,11 @@ export class UnitsImportService implements EntityImporter {
         upload.plan.fileErrors[0]?.message ?? 'The file could not be read.',
       );
     }
-    const { decided, created } = await this.commitLocked(upload.typed, context);
+    const { decided, created } = await this.commitLocked(
+      upload.typed,
+      context,
+      answers,
+    );
     await this.forgetPlaces(created);
     const result = toCommitResult(decided.map((entry) => entry.planned));
     if (result.added > 0) {
@@ -147,7 +186,7 @@ export class UnitsImportService implements EntityImporter {
       userId: context.userId,
       action: AuditAction.IMPORT,
       entityType: 'Unit',
-      regionCode: context.regions.length === 1 ? context.regions[0] : null,
+      regionCode: auditRegion(decided, context),
       newValue: {
         added: result.added,
         skipped: result.skipped,
@@ -159,17 +198,24 @@ export class UnitsImportService implements EntityImporter {
     return result;
   }
 
-  // The catalogue tables are global, so another company can take a name between the lookup and the insert; that aborts the whole commit.
+  // The catalogue tables are global, so another company can take a name between the lookup and the insert; that, or a deadlock with its commit, aborts the whole commit.
   private async commitLocked(
     typed: TypedRow<UnitImportRowDto>[],
     context: ImportContext,
+    answers: GivenAnswer[] | undefined,
   ): Promise<{ decided: Decided[]; created: CreatedPlaces }> {
     try {
       return await withCompanyLock(
         this.dataSource,
         context.companyId,
         async (manager) => {
-          const decided = await this.decide(typed, context, manager);
+          const { decided, resolution } = await this.decide(
+            typed,
+            context,
+            manager,
+            answers,
+          );
+          assertAnswered(resolution);
           const created = await this.createMissingPlaces(
             decided,
             context.companyId,
@@ -180,7 +226,7 @@ export class UnitsImportService implements EntityImporter {
         },
       );
     } catch (error) {
-      if (isUniqueViolation(error)) {
+      if (isUniqueViolation(error) || isDeadlock(error)) {
         throw new ConflictException(PLACE_TAKEN_MESSAGE);
       }
       throw error;
@@ -188,6 +234,9 @@ export class UnitsImportService implements EntityImporter {
   }
 
   private async forgetPlaces(created: CreatedPlaces): Promise<void> {
+    for (const regionCode of created.regionCodes) {
+      await this.redis.forget(citiesCacheKey(regionCode));
+    }
     for (const cityId of created.cityIds) {
       await this.redis.forget(localitiesCacheKey(cityId));
     }
@@ -219,7 +268,7 @@ export class UnitsImportService implements EntityImporter {
     const mime = await sniffImportFile(file);
     const read = await readRows(file.path, mime, UNIT_COLUMNS, {
       maxRows: IMPORT_MAX_ROWS,
-      ignoreHeaders: UNIT_EXPORT_ONLY_HEADERS,
+      ignoreHeaders: importIgnoredHeaders(UNIT_EXPORT_ONLY_HEADERS),
     });
     if (read.errors.length) {
       return {
@@ -232,118 +281,39 @@ export class UnitsImportService implements EntityImporter {
     return { fileName, typed };
   }
 
-  // Per row, the first problem wins: cell error, in-file duplicate, city, database duplicate; the owner lookup only adds a note.
+  // Per row, the first problem wins: cell error, sample row, region, blank place name, in-file duplicate, database duplicate; the owner lookup only adds a note.
   private async decide(
     typed: TypedRow<UnitImportRowDto>[],
     context: ImportContext,
     manager: EntityManager,
-  ): Promise<Decided[]> {
-    const { decided, candidates } = classifyRows(typed);
-    await this.resolveCities(candidates, context.regions, manager);
-    const placed = candidates.filter(isOpen);
-    await this.resolveLocalities(placed, manager);
-    await this.resolveAssets(placed, manager);
-    await this.markExisting(placed, context.companyId, manager);
-    await this.resolveOwners(placed.filter(isOpen), context.companyId, manager);
-    return decided;
-  }
-
-  private async resolveCities(
-    candidates: Decided[],
-    regions: string[],
-    manager: EntityManager,
-  ): Promise<void> {
-    const names = unique(
-      candidates.map((entry) => nameKey(entry.typed.dto.city)),
-    );
-    const found = new Map<string, string[]>();
-    for (const batch of chunks(names)) {
-      const rows: { id: string; key: string }[] = await manager.query(
-        `SELECT "id", ${normalizedNameSql('"name"')} AS key
-           FROM "cities"
-          WHERE "region_code" = ANY($1::text[])
-            AND ${normalizedNameSql('"name"')} = ANY($2::text[])`,
-        [regions, batch],
-      );
-      for (const row of rows) {
-        found.set(row.key, [...(found.get(row.key) ?? []), row.id]);
-      }
-    }
-    for (const entry of candidates) {
-      const ids = found.get(nameKey(entry.typed.dto.city)) ?? [];
-      if (ids.length === 1) {
-        entry.cityId = ids[0];
-      } else {
-        fail(
-          entry,
-          'City',
-          ids.length ? CITY_AMBIGUOUS_REASON : CITY_NOT_FOUND_REASON,
-        );
-      }
-    }
-  }
-
-  private async resolveLocalities(
-    candidates: Decided[],
-    manager: EntityManager,
-  ): Promise<void> {
-    const found = await this.lookupNamed(
+    answers: GivenAnswer[] | undefined,
+  ): Promise<{ decided: Decided[]; resolution: PlaceResolution }> {
+    const { decided, candidates } = classifyRows(typed, context.regions);
+    const resolution = await resolvePlaces(
       manager,
-      'localities',
-      'city_id',
-      candidates.map((entry) => [entry.cityId!, entry.typed.dto.locality]),
+      candidates.map(({ region, typed: { dto } }) => ({
+        region: region!,
+        city: dto.city,
+        locality: dto.locality,
+        asset: dto.asset,
+      })),
+      answers,
     );
-    for (const entry of candidates) {
-      entry.localityId = found.get(
-        pairKey(entry.cityId!, entry.typed.dto.locality),
-      );
-    }
-  }
-
-  private async resolveAssets(
-    candidates: Decided[],
-    manager: EntityManager,
-  ): Promise<void> {
-    const located = candidates.filter((entry) => entry.localityId);
-    const found = await this.lookupNamed(
+    candidates.forEach((entry, index) => {
+      entry.asset = resolution.assets[index];
+    });
+    skipFileDuplicates(candidates);
+    await this.markExisting(
+      candidates.filter(isOpen),
+      context.companyId,
       manager,
-      'assets',
-      'locality_id',
-      located.map((entry) => [entry.localityId!, entry.typed.dto.asset]),
     );
-    for (const entry of located) {
-      entry.assetId = found.get(
-        pairKey(entry.localityId!, entry.typed.dto.asset),
-      );
-    }
-  }
-
-  // Same normalized-name match as createLocality and createAsset, batched over parent id plus name.
-  private async lookupNamed(
-    manager: EntityManager,
-    table: string,
-    parentColumn: string,
-    pairs: [string, string][],
-  ): Promise<Map<string, string>> {
-    const found = new Map<string, string>();
-    const parents = unique(pairs.map(([parent]) => parent));
-    const names = unique(pairs.map(([, name]) => nameKey(name)));
-    if (!parents.length) return found;
-    for (const batch of chunks(names)) {
-      const rows: { id: string; parent: string; key: string }[] =
-        await manager.query(
-          `SELECT "id", "${parentColumn}" AS parent, ${normalizedNameSql('"name"')} AS key
-             FROM "${table}"
-            WHERE "${parentColumn}" = ANY($1::uuid[])
-              AND ${normalizedNameSql('"name"')} = ANY($2::text[])`,
-          [parents, batch],
-        );
-      for (const row of rows) {
-        const key = `${row.parent}|${row.key}`;
-        if (!found.has(key)) found.set(key, row.id);
-      }
-    }
-    return found;
+    await this.resolveOwners(
+      candidates.filter(isOpen),
+      context.companyId,
+      manager,
+    );
+    return { decided, resolution };
   }
 
   // Duplicate key is asset plus unit number; archived units count, so an import never shadows one.
@@ -352,8 +322,8 @@ export class UnitsImportService implements EntityImporter {
     companyId: string,
     manager: EntityManager,
   ): Promise<void> {
-    const housed = candidates.filter((entry) => entry.assetId);
-    const assets = unique(housed.map((entry) => entry.assetId!));
+    const housed = candidates.filter((entry) => entry.asset?.id);
+    const assets = unique(housed.map((entry) => entry.asset!.id!));
     const numbers = unique(housed.map((entry) => unitKey(entry.typed.dto)));
     const existing = new Set<string>();
     for (const batch of chunks(numbers)) {
@@ -368,8 +338,8 @@ export class UnitsImportService implements EntityImporter {
       for (const row of rows) existing.add(`${row.asset_id}|${row.key}`);
     }
     for (const entry of housed) {
-      if (existing.has(`${entry.assetId}|${unitKey(entry.typed.dto)}`)) {
-        skip(entry, `Already exists in ${sanitizeName(entry.typed.dto.asset)}`);
+      if (existing.has(`${entry.asset!.id}|${unitKey(entry.typed.dto)}`)) {
+        skip(entry, `Already exists in ${entry.asset!.name}`);
       }
     }
   }
@@ -435,50 +405,42 @@ export class UnitsImportService implements EntityImporter {
     }
   }
 
-  // decide() already matched names like createLocality and createAsset do, so what is still missing is inserted once per name on the same transaction.
+  // Places resolved without an id are inserted once each on the same transaction, parents first.
   private async createMissingPlaces(
     rows: Decided[],
     companyId: string,
     manager: EntityManager,
   ): Promise<CreatedPlaces> {
-    const adding = rows.filter(isOpen);
-    const localities = groupBy(
-      adding.filter((entry) => !entry.localityId),
-      (entry) => pairKey(entry.cityId!, entry.typed.dto.locality),
-    );
-    const localityRepository = manager.getRepository(Locality);
-    const savedLocalities = await localityRepository.save(
-      localities.map((group) =>
-        localityRepository.create({
-          name: sanitizeName(group[0].typed.dto.locality),
-          cityId: group[0].cityId!,
-          createdByCompanyId: companyId,
-        }),
-      ),
-    );
-    savedLocalities.forEach((locality, index) => {
-      for (const entry of localities[index]) entry.localityId = locality.id;
+    const assets = unique(rows.filter(isOpen).map((entry) => entry.asset!));
+    const localities = unique(assets.map((asset) => asset.parent!));
+    const cities = unique(localities.map((locality) => locality.parent!));
+    const common = (place: Place) => ({
+      name: place.name,
+      createdByCompanyId: companyId,
     });
-    const assets = groupBy(
-      adding.filter((entry) => !entry.assetId),
-      (entry) => pairKey(entry.localityId!, entry.typed.dto.asset),
+    const newCities = await createPlaces<City>(
+      cities,
+      manager.getRepository(City),
+      (city) => ({
+        ...common(city),
+        regionCode: city.parent!.id!,
+        country: getRegionByCode(city.parent!.id!)!.country,
+      }),
     );
-    const assetRepository = manager.getRepository(Asset);
-    const savedAssets = await assetRepository.save(
-      assets.map((group) =>
-        assetRepository.create({
-          name: sanitizeName(group[0].typed.dto.asset),
-          localityId: group[0].localityId!,
-          createdByCompanyId: companyId,
-        }),
-      ),
+    const newLocalities = await createPlaces<Locality>(
+      localities,
+      manager.getRepository(Locality),
+      (locality) => ({ ...common(locality), cityId: locality.parent!.id! }),
     );
-    savedAssets.forEach((asset, index) => {
-      for (const entry of assets[index]) entry.assetId = asset.id;
-    });
+    const newAssets = await createPlaces<Asset>(
+      assets,
+      manager.getRepository(Asset),
+      (asset) => ({ ...common(asset), localityId: asset.parent!.id! }),
+    );
     return {
-      cityIds: unique(savedLocalities.map((locality) => locality.cityId)),
-      localityIds: unique(savedAssets.map((asset) => asset.localityId)),
+      regionCodes: parentIds(newCities),
+      cityIds: parentIds(newLocalities),
+      localityIds: parentIds(newAssets),
     };
   }
 
@@ -493,7 +455,7 @@ export class UnitsImportService implements EntityImporter {
       const dto = entry.typed.dto;
       return repository.create({
         companyId: context.companyId,
-        assetId: entry.assetId!,
+        assetId: entry.asset!.id!,
         ownerId: entry.ownerId ?? null,
         unitNumber: dto.unitNumber,
         subType: dto.subType,
@@ -528,48 +490,130 @@ function toNote(entry: Decided): CommitNote {
     row: entry.planned.row,
     values: entry.typed.raw,
     reason: entry.planned.reason!,
-    parentIds: [entry.localityId!],
+    parentIds: [entry.asset!.parent!.id!],
   };
 }
 
-function groupBy<T>(items: T[], keyOf: (item: T) => string): T[][] {
-  const groups = new Map<string, T[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    groups.set(key, [...(groups.get(key) ?? []), item]);
-  }
-  return Array.from(groups.values());
+// Sorted, so parallel commits insert shared places in the same order.
+async function createPlaces<T extends { id: string }>(
+  places: Place[],
+  repository: Repository<T>,
+  toEntity: (place: Place) => DeepPartial<T>,
+): Promise<Place[]> {
+  const missing = places
+    .filter((place) => !place.id)
+    .map((place) => ({ place, order: `${place.parent!.id}|${place.key}` }))
+    .sort((a, b) => (a.order < b.order ? -1 : 1))
+    .map(({ place }) => place);
+  const saved = await repository.save(
+    missing.map((place) => repository.create(toEntity(place))),
+  );
+  saved.forEach((entity, index) => {
+    missing[index].id = entity.id;
+  });
+  return missing;
 }
 
-// Cell errors and in-file duplicates need no database; the survivors come back as candidates.
-function classifyRows(typed: TypedRow<UnitImportRowDto>[]): {
-  decided: Decided[];
-  candidates: Decided[];
-} {
+function parentIds(places: Place[]): string[] {
+  return unique(places.map((place) => place.parent!.id!));
+}
+
+function assertAnswered({ questions, staleAnswers }: PlaceResolution): void {
+  if (staleAnswers) throw new BadRequestException(ANSWERS_STALE_MESSAGE);
+  if (questions.some(({ answer }) => !answer)) {
+    throw new BadRequestException(ANSWERS_MISSING_MESSAGE);
+  }
+}
+
+// A waiting row may still turn out a duplicate, so its places are not counted as new yet.
+function placePlan(decided: Decided[], resolution: PlaceResolution): PlacePlan {
+  const adding = decided.filter(isOpen).map((entry) => entry.asset!);
+  const ready = adding.filter((asset) => !asset.waiting);
+  const assets = unique(ready);
+  const localities = unique(assets.map((asset) => asset.parent!));
+  const cities = unique(localities.map((locality) => locality.parent!));
+  return {
+    questions: resolution.questions,
+    waitingRows: adding.length - ready.length,
+    newPlaces: {
+      cities: newPlaceList(cities),
+      localities: newPlaceList(localities),
+      assets: newPlaceList(assets),
+    },
+  };
+}
+
+function newPlaceList(places: Place[]): NewPlaceList {
+  const missing = places
+    .filter((place) => !place.id)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    total: missing.length,
+    places: missing.slice(0, NEW_PLACES_LISTED).map((place) => ({
+      name: place.name,
+      parent: placePath(place.parent!),
+    })),
+  };
+}
+
+// Cell errors and regions need no database; the survivors come back as candidates.
+function classifyRows(
+  typed: TypedRow<UnitImportRowDto>[],
+  regions: string[],
+): { decided: Decided[]; candidates: Decided[] } {
+  const active = resolveRegions(regions);
   const decided: Decided[] = [];
   const candidates: Decided[] = [];
-  const seen = new Map<string, number>();
   for (const row of typed) {
-    const rowNumber = row.index + FIRST_DATA_ROW;
     const entry: Decided = {
       typed: row,
-      planned: { row: rowNumber, status: 'add' },
+      planned: { row: row.index + FIRST_DATA_ROW, status: 'add' },
     };
     decided.push(entry);
     if (row.problem) {
       fail(entry, row.problem.column, row.problem.reason);
       continue;
     }
-    const key = fileKey(row.dto);
-    const first = seen.get(key);
-    if (first !== undefined) {
-      skip(entry, `Duplicate of row ${first}`);
+    if (isSampleRow(row.dto)) {
+      fail(entry, undefined, SAMPLE_ROW_REASON);
       continue;
     }
-    seen.set(key, rowNumber);
+    const region = resolveUnitRegion(row.dto, active);
+    if ('reason' in region) {
+      fail(entry, REGION_HEADER, region.reason);
+      continue;
+    }
+    const blank = PLACE_LEVELS.find((level) => !placeName(row.dto[level]));
+    if (blank) {
+      fail(entry, placeHeader(blank), 'This cell is required.');
+      continue;
+    }
+    entry.region = region.code;
     candidates.push(entry);
   }
   return { decided, candidates };
+}
+
+// Runs on resolved places, so two spellings of one asset are one asset here.
+function skipFileDuplicates(candidates: Decided[]): void {
+  const seen = new Map<string, number>();
+  for (const entry of candidates) {
+    const key = `${entry.asset!.identity}|${unitKey(entry.typed.dto)}`;
+    const first = seen.get(key);
+    if (first === undefined) seen.set(key, entry.planned.row);
+    else skip(entry, `Duplicate of row ${first}`);
+  }
+}
+
+// The place names decide, so a sample row with only its other cells changed still counts.
+function isSampleRow(dto: UnitImportRowDto): boolean {
+  return PLACE_LEVELS.every(
+    (level) => placeKey(dto[level]) === placeKey(UNIT_TEMPLATE_EXAMPLE[level]),
+  );
+}
+
+function placeHeader(level: PlaceLevel): string {
+  return UNIT_COLUMNS.find((column) => column.key === level)!.header;
 }
 
 function hasOwnerCells(dto: UnitImportRowDto): boolean {
@@ -586,36 +630,25 @@ function ownerKey(dto: UnitImportRowDto): OwnerKey | null {
   return null;
 }
 
-function nameKey(name: string): string {
-  return sanitizeName(name).toLowerCase();
-}
-
-function pairKey(parentId: string, name: string): string {
-  return `${parentId}|${nameKey(name)}`;
-}
-
 function unitKey(dto: UnitImportRowDto): string {
   return dto.unitNumber.trim().toLowerCase();
 }
 
-function fileKey(dto: UnitImportRowDto): string {
-  return [
-    nameKey(dto.city),
-    nameKey(dto.locality),
-    nameKey(dto.asset),
-    unitKey(dto),
-  ].join('|');
+// The one region the added rows went to, else the company's only region, else none.
+function auditRegion(
+  decided: Decided[],
+  context: ImportContext,
+): string | null {
+  const added = unique(decided.filter(isOpen).map((entry) => entry.region!));
+  const regions = added.length ? added : context.regions;
+  return regions.length === 1 ? regions[0] : null;
 }
 
 function isOpen(entry: Decided): boolean {
   return entry.planned.status === 'add';
 }
 
-function unique<T>(items: T[]): T[] {
-  return Array.from(new Set(items));
-}
-
-function fail(entry: Decided, column: string, reason: string) {
+function fail(entry: Decided, column: string | undefined, reason: string) {
   entry.planned = {
     ...entry.planned,
     status: 'error',
