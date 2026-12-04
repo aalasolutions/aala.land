@@ -311,6 +311,8 @@ describe('DataTransferController (template)', () => {
       ['addAsNew that is not true', '[{"questionId":"q","addAsNew":false}]'],
       ['use that is not text', '[{"questionId":"q","use":1}]'],
       ['use that is null', '[{"questionId":"q","use":null}]'],
+      ['an empty question id', '[{"questionId":"","use":"a"}]'],
+      ['an empty use', '[{"questionId":"q","use":""}]'],
       ['an unknown field', '[{"questionId":"q","use":"a","placeId":"b"}]'],
       ['a long id', `[{"questionId":"${'q'.repeat(65)}","use":"a"}]`],
       [

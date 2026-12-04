@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   Equals,
+  IsNotEmpty,
   IsString,
   MaxLength,
   ValidateBy,
@@ -10,6 +11,7 @@ import {
 export class PlaceAnswerDto {
   @ApiProperty()
   @IsString()
+  @IsNotEmpty()
   @MaxLength(64)
   @ValidateBy(
     {
@@ -28,6 +30,7 @@ export class PlaceAnswerDto {
   @ApiProperty({ required: false, description: 'Id of an offered suggestion' })
   @ValidateIf((answer: PlaceAnswerDto) => answer.use !== undefined)
   @IsString()
+  @IsNotEmpty()
   @MaxLength(64)
   use?: string;
 
