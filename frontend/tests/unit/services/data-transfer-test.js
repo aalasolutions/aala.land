@@ -49,6 +49,24 @@ module('Unit | Service | data-transfer', function (hooks) {
     assert.true(this.calls[1].url.endsWith('/data-transfer/contacts/commit'));
   });
 
+  test('upload sends the answers as one JSON field, and no field without answers', async function (assert) {
+    const answers = [
+      { questionId: 'q1', use: 'saved:1' },
+      { questionId: 'q2', addAsNew: true },
+    ];
+    for (const call of ['preview', 'commit']) {
+      this.nextResponse = jsonResponse(200, { data: {} });
+      await this.service[call]('units', this.file, undefined, answers);
+      assert.deepEqual(
+        JSON.parse(this.calls.at(-1).options.body.get('answers')),
+        answers,
+      );
+      this.nextResponse = jsonResponse(200, { data: {} });
+      await this.service[call]('units', this.file, undefined, []);
+      assert.false(this.calls.at(-1).options.body.has('answers'));
+    }
+  });
+
   test('a string message from the API is thrown as the error', async function (assert) {
     this.nextResponse = jsonResponse(403, {
       message: 'This plan does not include this feature.',

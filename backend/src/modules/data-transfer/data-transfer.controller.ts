@@ -45,6 +45,11 @@ const UPLOAD_BODY = {
     properties: {
       file: { type: 'string', format: 'binary' },
       regionCode: { type: 'string' },
+      answers: {
+        type: 'string',
+        description:
+          'JSON array of { questionId, use } or { questionId, addAsNew: true }',
+      },
     },
     required: ['file'],
   },
@@ -102,6 +107,7 @@ export class DataTransferController {
       req.user,
       requireCompanyId(req.user),
       body.regionCode,
+      body.answers,
     );
   }
 
@@ -127,6 +133,7 @@ export class DataTransferController {
       req.user,
       requireCompanyId(req.user),
       body.regionCode,
+      body.answers,
     );
   }
 

@@ -3,6 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileTypeFromFile } from 'file-type';
+import { DataTransferService } from './data-transfer.service';
 import { ContactsImportService } from './contacts-import.service';
 import { typeRows } from './import-validation';
 import { CreateContactDto } from '../contacts/dto/create-contact.dto';
@@ -161,6 +162,51 @@ describe('ContactsImportService', () => {
       header: 'Mobile',
     });
   });
+
+  it.each(['csv', 'xlsx'] as const)(
+    're-uploads the downloaded failed rows as they are in %s',
+    async (format) => {
+      const transfer = new DataTransferService(
+        {
+          findOne: () => Promise.resolve({ subscriptionTier: 'ENTERPRISE' }),
+        } as never,
+        {},
+      );
+      const values = { firstName: 'Sara', phone: '+966500000001' };
+      const download = await transfer.failedFile(
+        'contacts',
+        'company-uuid-1',
+        [
+          {
+            values,
+            reason: 'Fix this; then "retry", please.',
+            column: 'Region',
+          },
+        ],
+        format,
+      );
+      const path = join(dir, download.fileName);
+      await writeFile(path, download.buffer);
+      if (format === 'xlsx') {
+        (fileTypeFromFile as jest.Mock).mockResolvedValue({
+          mime: download.contentType,
+          ext: 'xlsx',
+        });
+      }
+      const plan = await service.preview(
+        {
+          path,
+          originalname: download.fileName,
+          mimetype: download.contentType,
+        } as Express.Multer.File,
+        USER,
+        'company-uuid-1',
+        'makkah',
+      );
+      expect(plan.fileErrors).toEqual([]);
+      expect(plan.rows).toEqual([{ row: 2, status: 'add' }]);
+    },
+  );
 
   it('ignores the export-only Created At column', async () => {
     const path = join(dir, 'exported.csv');

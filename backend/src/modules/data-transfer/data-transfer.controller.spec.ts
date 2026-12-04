@@ -226,6 +226,7 @@ describe('DataTransferController (template)', () => {
     expect(data[0]).toEqual(HEADERS);
     expect(data).toHaveLength(2);
     const allowed = await readSheet(body, 2);
+    expect(allowed[0]).toEqual(['Column', 'Value']);
     expect(allowed).toEqual(
       expect.arrayContaining([
         ['WhatsApp', 'Yes'],
@@ -276,6 +277,83 @@ describe('DataTransferController (template)', () => {
         .attach('file', csv, 'contacts.csv')
         .expect(201);
       expect(commit).toHaveBeenCalledTimes(1);
+    });
+
+    it('passes the answers of the JSON field to preview and commit', async () => {
+      const answers = [
+        { questionId: 'q1', use: 'saved:1' },
+        { questionId: 'q2', addAsNew: true },
+      ];
+      for (const [action, importer] of [
+        ['preview', unitsPreview],
+        ['commit', unitsCommit],
+      ] as const) {
+        importer.mockReset();
+        importer.mockResolvedValue({});
+        await request(app.getHttpServer())
+          .post(`/data-transfer/units/${action}`)
+          .field('answers', JSON.stringify(answers))
+          .attach('file', csv, 'units.csv')
+          .expect(201);
+        expect(importer.mock.calls[0][4]).toEqual(answers);
+      }
+    });
+
+    it.each([
+      ['text that is not JSON', 'x'],
+      ['an object', '{}'],
+      ['null', 'null'],
+      ['an empty text', ''],
+      ['an answer that is null', '[null]'],
+      ['an answer that is a list', '[[]]'],
+      ['neither choice', '[{"questionId":"q"}]'],
+      ['both choices', '[{"questionId":"q","use":"a","addAsNew":true}]'],
+      ['addAsNew that is not true', '[{"questionId":"q","addAsNew":false}]'],
+      ['use that is not text', '[{"questionId":"q","use":1}]'],
+      ['use that is null', '[{"questionId":"q","use":null}]'],
+      ['an unknown field', '[{"questionId":"q","use":"a","placeId":"b"}]'],
+      ['a long id', `[{"questionId":"${'q'.repeat(65)}","use":"a"}]`],
+      [
+        'two answers to one question',
+        '[{"questionId":"q","use":"a"},{"questionId":"q","use":"b"}]',
+      ],
+      [
+        'too many answers',
+        JSON.stringify(
+          Array.from({ length: 5001 }, (_, i) => ({
+            questionId: `q${i}`,
+            use: 'a',
+          })),
+        ),
+      ],
+      [
+        'deep nesting',
+        `[{"questionId":"q","use":${'['.repeat(50000)}${']'.repeat(50000)}}]`,
+      ],
+    ])('refuses answers with %s', async (_, answers) => {
+      unitsCommit.mockReset();
+      await request(app.getHttpServer())
+        .post('/data-transfer/units/commit')
+        .field('answers', answers)
+        .attach('file', csv, 'units.csv')
+        .expect(400);
+      expect(unitsCommit).not.toHaveBeenCalled();
+    });
+
+    it('refuses answers sent twice or over the size limit', async () => {
+      await request(app.getHttpServer())
+        .post('/data-transfer/units/commit')
+        .field('answers', '[]')
+        .field('answers', '[]')
+        .attach('file', csv, 'units.csv')
+        .expect(400);
+      for (const length of [1_000_001, 1024 * 1024 + 1]) {
+        await request(app.getHttpServer())
+          .post('/data-transfer/units/commit')
+          .field('answers', ' '.repeat(length))
+          .attach('file', csv, 'units.csv')
+          .expect(400);
+      }
     });
 
     it('rejects a wrong extension with the plain message', async () => {
@@ -353,7 +431,7 @@ describe('DataTransferController (template)', () => {
       'utf8',
     );
 
-    it('serves the CSV template with the eighteen unit headers and one example row', async () => {
+    it('serves the CSV template with the twenty unit headers and one example row', async () => {
       const res = await request(app.getHttpServer())
         .get('/data-transfer/units/template')
         .expect(200);
@@ -366,10 +444,29 @@ describe('DataTransferController (template)', () => {
         .split('\r\n');
       expect(lines).toHaveLength(2);
       expect(lines[0].split(',')).toEqual(UNIT_HEADERS);
-      expect(lines[1]).toContain('Olaya Towers');
+      expect(lines[1]).toContain(
+        'SA,Makkah,Example City,Example Locality,Example Building',
+      );
     });
 
-    it('lists Sub Type, Status, Listing Type and amenity keys on the XLSX Allowed values sheet', async () => {
+    it('leaves Country and Region blank in the example row of a company without regions', async () => {
+      findOne.mockImplementation(() =>
+        Promise.resolve({ id: companyId, subscriptionTier: tier }),
+      );
+      const res = await request(app.getHttpServer())
+        .get('/data-transfer/units/template')
+        .expect(200);
+      expect(res.text).toContain('\r\n,,Example City,');
+    });
+
+    it('lists Country, Region, Sub Type, Status, Listing Type and amenity keys on the XLSX Allowed values sheet', async () => {
+      findOne.mockImplementation(() =>
+        Promise.resolve({
+          id: companyId,
+          subscriptionTier: tier,
+          activeRegions: ['makkah', 'punjab', 'punjab-in'],
+        }),
+      );
       const res = await request(app.getHttpServer())
         .get('/data-transfer/units/template?format=xlsx')
         .buffer()
@@ -389,19 +486,26 @@ describe('DataTransferController (template)', () => {
       const allowed = await readSheet(body, 2);
       expect(allowed).toEqual(
         expect.arrayContaining([
-          ['Sub Type', 'APARTMENT'],
-          ['Sub Type', 'LAND_PLOT'],
-          ['Status', 'available'],
-          ['Status', 'maintenance'],
-          ['Listing Type', 'RENTAL'],
-          ['Listing Type', 'FOR_SALE'],
-          ['Amenities', 'gym'],
-          ['Amenities', 'wifi'],
+          ['Column', 'Value', 'Details'],
+          ['Country', 'SA', 'Saudi Arabia'],
+          ['Country', 'PK', 'Pakistan'],
+          ['Country', 'IN', 'India'],
+          ['Region', 'Makkah', 'SA (Saudi Arabia)'],
+          ['Region', 'Punjab', 'PK (Pakistan)'],
+          ['Region', 'Punjab', 'IN (India)'],
+          ['Sub Type', 'APARTMENT', null],
+          ['Sub Type', 'LAND_PLOT', null],
+          ['Status', 'available', null],
+          ['Status', 'maintenance', null],
+          ['Listing Type', 'RENTAL', null],
+          ['Listing Type', 'FOR_SALE', null],
+          ['Amenities', 'gym', null],
+          ['Amenities', 'wifi', null],
         ]),
       );
       const amenityRows = allowed.filter((row) => row[0] === 'Amenities');
       expect(amenityRows).toHaveLength(AMENITY_KEYS.length);
-      expect(allowed.some((row) => row[0] === 'Region')).toBe(false);
+      expect(allowed.filter((row) => row[0] === 'Region')).toHaveLength(3);
     });
 
     it('routes preview and commit to the units importer', async () => {
