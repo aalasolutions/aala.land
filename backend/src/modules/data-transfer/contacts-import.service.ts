@@ -25,6 +25,7 @@ import {
   FIRST_DATA_ROW,
   IMPORT_CHUNK,
   IMPORT_MAX_ROWS,
+  importIgnoredHeaders,
   summarize,
   toCommitResult,
   typeRows,
@@ -158,7 +159,7 @@ export class ContactsImportService implements EntityImporter {
     const mime = await sniffImportFile(file);
     const read = await readRows(file.path, mime, CONTACT_COLUMNS, {
       maxRows: IMPORT_MAX_ROWS,
-      ignoreHeaders: CONTACT_EXPORT_ONLY_HEADERS,
+      ignoreHeaders: importIgnoredHeaders(CONTACT_EXPORT_ONLY_HEADERS),
     });
     if (read.errors.length) {
       return {

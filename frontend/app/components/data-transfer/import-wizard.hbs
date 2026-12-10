@@ -79,11 +79,8 @@
   {{else if (eq this.step "confirm")}}
     <div class="flex col gap-4" data-test-import-confirm>
       {{#if this.fileErrors.length}}
-        <Woven::Alert
-          @variant="danger"
-          @title="This file cannot be imported"
-          data-test-import-file-errors
-        >
+        <Woven::Alert @variant="danger" data-test-import-file-errors>
+          <strong class="wu-alert-title">This file cannot be imported</strong>
           <ul class="flex col gap-1">
             {{#each this.fileErrors as |problem|}}
               <li>{{problem.message}}</li>
@@ -94,8 +91,21 @@
         <Woven::Alert
           @variant={{if this.plan.failed "warning" "info"}}
           @title={{this.confirmTitle}}
-          @description="Skipped rows already exist or repeat an earlier row in the file. Rows with errors are not imported; fix them in the file and upload it again later."
+          @description={{this.confirmDescription}}
           data-test-import-counts
+        />
+        {{#if this.placeAnswers.questions.length}}
+          <DataTransfer::PlaceQuestions
+            @questions={{this.placeAnswers.questions}}
+            @answers={{this.placeAnswers.answers}}
+            @unanswered={{this.placeAnswers.unanswered}}
+            @disabled={{this.busy}}
+            @onAnswer={{this.answer}}
+          />
+        {{/if}}
+        <DataTransfer::NewPlaces
+          @newPlaces={{this.plan.newPlaces}}
+          @waiting={{this.waitingRows}}
         />
         {{#if this.problemRows.length}}
           <Woven::DataTable
@@ -138,19 +148,45 @@
           </div>
         {{/if}}
       {{/if}}
-      <div class="flex gap-3 wrap">
+      {{#if this.uploadError}}
+        <Woven::Alert
+          @variant="danger"
+          @title={{this.uploadError}}
+          @description={{if
+            this.placeAnswers.questions.length
+            "Your answers are kept."
+          }}
+          data-test-import-upload-error
+        >
+          <:actions>
+            <Woven::Button
+              @variant="subtle"
+              data-test-import-recheck
+              {{on "click" this.recheckNow}}
+            >
+              Check the file again
+            </Woven::Button>
+          </:actions>
+        </Woven::Alert>
+      {{/if}}
+      <div class="flex x-center gap-3 wrap">
         {{#unless this.fileErrors.length}}
           <Woven::Button
             @variant="brand"
             @icon="upload-simple"
             @disabled={{not this.canConfirm}}
             @loading={{this.busy}}
+            aria-describedby={{if @places this.statusId}}
             data-test-import-confirm-button
             {{on "click" this.confirm}}
           >
             Import
-            {{this.plan.willAdd}}
-            {{if (eq this.plan.willAdd 1) this.singular this.plural}}
+            {{#if this.waitingRows}}
+              {{this.plural}}
+            {{else}}
+              {{this.plan.willAdd}}
+              {{if (eq this.plan.willAdd 1) this.singular this.plural}}
+            {{/if}}
           </Woven::Button>
         {{/unless}}
         <Woven::Button
@@ -160,6 +196,14 @@
         >
           Choose another file
         </Woven::Button>
+        {{#if @places}}
+          <p
+            class="text-muted"
+            id={{this.statusId}}
+            tabindex="-1"
+            data-test-import-status
+          >{{this.placeStatus}}</p>
+        {{/if}}
       </div>
     </div>
   {{else}}

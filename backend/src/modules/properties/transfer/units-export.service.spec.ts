@@ -140,7 +140,7 @@ describe('UnitsExportService', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it('writes the eighteen template columns plus Created At as CSV in the entity enum spelling', async () => {
+  it('writes the twenty template columns plus Created At as CSV in the entity enum spelling', async () => {
     exportQuery.mockReturnValue(fakeQuery([[unit(1), unit(2)]]));
     const result = await service().export(
       'company-1',
@@ -151,12 +151,12 @@ describe('UnitsExportService', () => {
     expect(lines[0]).toBe(
       UNIT_EXPORT_COLUMNS.map((column) => column.header).join(','),
     );
-    expect(UNIT_COLUMNS).toHaveLength(18);
-    expect(UNIT_EXPORT_COLUMNS).toHaveLength(19);
+    expect(UNIT_COLUMNS).toHaveLength(20);
+    expect(UNIT_EXPORT_COLUMNS).toHaveLength(21);
     expect(lines).toHaveLength(3);
     // Odd rows have no owner, so the owner cells are empty.
     expect(lines[1]).toBe(
-      'Riyadh,Al Olaya,Olaya Towers,U-1,APARTMENT,available,RENTAL,85000,1450.5,2,2.5,12,"covered_parking;gym","Corner unit, ""city"" view",,,,,2026-11-19 13:00',
+      'SA,Makkah,Riyadh,Al Olaya,Olaya Towers,U-1,APARTMENT,available,RENTAL,85000,1450.5,2,2.5,12,"covered_parking;gym","Corner unit, ""city"" view",,,,,2026-11-19 13:00',
     );
     expect(lines[2]).toContain(
       ',Sara,Al Mansoori,+966501234567,sara@example.com,',
@@ -166,6 +166,17 @@ describe('UnitsExportService', () => {
     expect(result.contentType).toContain('text/csv');
     expect(result.rows).toBe(2);
     expect(result.truncated).toBe(false);
+  });
+
+  it('writes the country code and the region name, not the code', async () => {
+    exportQuery.mockReturnValue(
+      fakeQuery([[unit(1, 'punjab'), unit(3, 'punjab-in')]]),
+    );
+    const result = await service().export('company-1', viewer, query());
+    const lines = csvLines(result.buffer);
+    expect(lines[0]).toMatch(/^Country,Region,City,/);
+    expect(lines[1]).toMatch(/^PK,Punjab,Riyadh,/);
+    expect(lines[2]).toMatch(/^IN,Punjab,Riyadh,/);
   });
 
   it('blanks the owner cells when the viewer is LIMITED on that contact', async () => {
@@ -186,10 +197,10 @@ describe('UnitsExportService', () => {
     const rows = await readSheet(result.buffer, 1);
     expect(rows[0]).toEqual(UNIT_EXPORT_COLUMNS.map((column) => column.header));
     expect(rows).toHaveLength(2);
-    expect(rows[1][3]).toBe('U-2');
-    expect(rows[1][7]).toBe(85000);
-    expect(rows[1][8]).toBe(1450.5);
-    expect(rows[1][16]).toBe('+966501234567');
+    expect(rows[1][5]).toBe('U-2');
+    expect(rows[1][9]).toBe(85000);
+    expect(rows[1][10]).toBe(1450.5);
+    expect(rows[1][18]).toBe('+966501234567');
     expect(result.fileName).toMatch(/^units-all-\d{4}-\d{2}-\d{2}\.xlsx$/);
   });
 
@@ -204,7 +215,7 @@ describe('UnitsExportService', () => {
     expect(result.truncated).toBe(true);
     const numbers = csvLines(result.buffer)
       .slice(1)
-      .map((line) => line.split(',')[3]);
+      .map((line) => line.split(',')[5]);
     expect(new Set(numbers).size).toBe(7);
     expect(log.mock.calls[0][0].newValue).toEqual({
       rows: 7,

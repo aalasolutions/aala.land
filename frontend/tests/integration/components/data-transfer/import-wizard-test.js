@@ -1,6 +1,6 @@
 import { module, test } from 'qunit';
 import { setupRenderingTest } from 'land/tests/helpers';
-import { click, render, triggerEvent } from '@ember/test-helpers';
+import { click, render, settled, triggerEvent } from '@ember/test-helpers';
 import { hbs } from 'ember-cli-htmlbars';
 import Service from '@ember/service';
 import { UNIT_NOTES } from 'land/components/data-transfer/import-units';
@@ -81,8 +81,8 @@ const MIXED_PLAN = {
   ],
 };
 
-function csv() {
-  return new File(['City\nRiyadh'], 'units.csv', { type: 'text/csv' });
+function csv(name = 'units.csv') {
+  return new File(['City\nRiyadh'], name, { type: 'text/csv' });
 }
 
 module(
@@ -100,6 +100,13 @@ module(
         { code: 'punjab', name: 'Punjab' },
       ];
       this.calls = [];
+      this.toasts = [];
+      this.hold = false;
+      this.held = [];
+      this.choose = (name) =>
+        triggerEvent('[data-test-file-drop-input]', 'change', {
+          files: [csv(name)],
+        });
       this.set('nouns', { singular: 'property', plural: 'properties' });
       this.set('valueColumns', [
         { name: 'Asset', valuePath: 'asset', width: 160 },
@@ -132,6 +139,11 @@ module(
         class extends Service {
           async preview(entity, file, regionCode) {
             context.calls.push(['preview', entity, file.name, regionCode]);
+            if (context.hold) {
+              return new Promise((resolve, reject) =>
+                context.held.push({ resolve, reject }),
+              );
+            }
             return context.plan;
           }
           async commit(entity, file, regionCode) {
@@ -152,9 +164,66 @@ module(
       this.owner.register(
         'service:notifications',
         class extends Service {
-          error() {}
+          error(message) {
+            context.toasts.push(message);
+          }
           success() {}
         },
+      );
+    });
+
+    test('shows the title above the list of file errors', async function (assert) {
+      this.plan = {
+        ...PLAN,
+        rows: [],
+        fileErrors: [
+          { message: 'Unknown column "One".' },
+          { message: 'Unknown column "Two".' },
+        ],
+      };
+      await render(hbs`
+        <DataTransfer::ImportWizard @entity="units" @backRoute="properties.index" />
+      `);
+      await triggerEvent('[data-test-file-drop-input]', 'change', {
+        files: [csv()],
+      });
+      await click('[data-test-import-check]');
+      assert
+        .dom('[data-test-import-file-errors] .wu-alert-title')
+        .hasText('This file cannot be imported');
+      assert
+        .dom('[data-test-import-file-errors] li')
+        .exists({ count: 2 }, 'the list stays under the title');
+    });
+
+    test('gives the Reason column room for the region messages', async function (assert) {
+      const reason = 'Region not found in this country. Check both cells.';
+      this.plan = {
+        ...PLAN,
+        rows: [{ row: 2, status: 'error', column: 'Region', reason }],
+      };
+      this.set('valueColumns', [
+        { name: 'Asset', valuePath: 'asset', width: 1600 },
+      ]);
+      await render(hbs`
+        <DataTransfer::ImportWizard
+          @entity="units"
+          @backRoute="properties.index"
+          @valueColumns={{this.valueColumns}}
+        />
+      `);
+      await triggerEvent('[data-test-file-drop-input]', 'change', {
+        files: [csv()],
+      });
+      await click('[data-test-import-check]');
+      const cell = [
+        ...document.querySelectorAll('[data-test-import-problems] tbody td'),
+      ].find((td) => td.textContent.trim() === reason);
+      assert.ok(cell, 'the reason renders');
+      const content = cell.querySelector('div');
+      assert.true(
+        content.scrollWidth <= content.clientWidth,
+        'it is not cut off',
       );
     });
 
@@ -185,7 +254,7 @@ module(
       assert
         .dom('[data-test-import-counts] [data-test-wu-alert-description]')
         .hasText(
-          'Skipped rows already exist or repeat an earlier row in the file. Rows with errors are not imported; fix them in the file and upload it again later.',
+          'Skipped rows already exist or repeat an earlier row in the file. Rows with errors are not imported; fix them in the file and upload it again later. A Reason column is not imported.',
         );
       assert
         .dom('[data-test-import-confirm-button]')
@@ -340,6 +409,95 @@ module(
         />
       `);
       assert.dom('[data-test-import-region-field]').exists();
+    });
+
+    test('a file chosen during a check is never shown with the plan of the first file', async function (assert) {
+      await render(hbs`
+        <DataTransfer::ImportWizard
+          @entity="units"
+          @backRoute="properties.index"
+          @nouns={{this.nouns}}
+        />
+      `);
+      const step = () =>
+        document.querySelector('[data-test-import-step]').dataset
+          .testImportStep;
+      this.hold = true;
+      await this.choose('first.csv');
+      await click('[data-test-import-check]');
+      await this.choose('second.csv');
+      assert.dom('[data-test-import-check]').isEnabled();
+
+      await click('[data-test-import-check]');
+      this.held[0].resolve({ ...PLAN, willAdd: 99 });
+      await settled();
+      assert.strictEqual(step(), 'upload', 'the first plan is dropped');
+      assert.dom('[data-test-import-check]').isDisabled('still checking');
+
+      this.held[1].resolve(PLAN);
+      await settled();
+      assert
+        .dom('[data-test-import-confirm-button]')
+        .hasText('Import 2 properties', 'the plan of the second file');
+      await click('[data-test-import-confirm-button]');
+      assert.deepEqual(
+        this.calls.map(([call, , name]) => [call, name]),
+        [
+          ['preview', 'first.csv'],
+          ['preview', 'second.csv'],
+          ['commit', 'second.csv'],
+        ],
+      );
+    });
+
+    test('a failed check of a replaced file shows nothing', async function (assert) {
+      await render(hbs`
+        <DataTransfer::ImportWizard @entity="units" @backRoute="properties.index" />
+      `);
+      this.hold = true;
+      await this.choose('first.csv');
+      await click('[data-test-import-check]');
+      await this.choose('second.csv');
+      this.held[0].reject(new Error('Refused.'));
+      await settled();
+      assert.deepEqual(this.toasts, []);
+      assert.dom('[data-test-import-check]').isEnabled();
+    });
+
+    test('a region chosen during a check is never imported with the plan of the first region', async function (assert) {
+      await render(hbs`
+        <DataTransfer::ImportWizard
+          @entity="contacts"
+          @backRoute="contacts.index"
+          @showRegionPicker={{true}}
+        />
+      `);
+      this.hold = true;
+      await this.choose('contacts.csv');
+      await click('[data-test-import-check]');
+      await click('[data-test-import-region] [data-test-wu-dropdown-trigger]');
+      await click(
+        [...document.querySelectorAll('[data-test-wu-dropdown-item]')].find(
+          (option) => option.textContent.trim() === 'Punjab',
+        ),
+      );
+      this.held[0].resolve(PLAN);
+      await settled();
+      assert
+        .dom('[data-test-import-step]')
+        .hasAttribute('data-test-import-step', 'upload');
+
+      this.hold = false;
+      await click('[data-test-import-check]');
+      assert.deepEqual(this.calls.at(-1), [
+        'preview',
+        'contacts',
+        'contacts.csv',
+        'punjab',
+      ]);
+      assert
+        .dom('[data-test-import-step]')
+        .hasAttribute('data-test-import-step', 'confirm');
     });
   },
 );

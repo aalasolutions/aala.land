@@ -167,10 +167,10 @@ describe('units export against a real database', () => {
     const seen = rows(result.buffer);
     expect(result.rows).toBe(TOTAL);
     expect(result.truncated).toBe(false);
-    expect(new Set(seen.map((cells) => cells[3])).size).toBe(TOTAL);
+    expect(new Set(seen.map((cells) => cells[5])).size).toBe(TOTAL);
     // The join chain fills the text columns on every row.
-    expect(seen.every((cells) => cells[0].startsWith('City '))).toBe(true);
-    expect(seen.every((cells) => cells[2].startsWith('Asset '))).toBe(true);
+    expect(seen.every((cells) => cells[2].startsWith('City '))).toBe(true);
+    expect(seen.every((cells) => cells[4].startsWith('Asset '))).toBe(true);
   });
 
   it('applies the list filters: region through the city and status on the unit', async () => {
@@ -198,7 +198,7 @@ describe('units export against a real database', () => {
     const result = await service().export(companyId, viewer(), query());
     expect(result.rows).toBe(2000);
     expect(result.truncated).toBe(true);
-    expect(new Set(rows(result.buffer).map((cells) => cells[3])).size).toBe(
+    expect(new Set(rows(result.buffer).map((cells) => cells[5])).size).toBe(
       2000,
     );
     expect(log).toHaveBeenCalledTimes(1);

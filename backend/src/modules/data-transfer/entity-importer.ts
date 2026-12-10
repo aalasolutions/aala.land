@@ -1,6 +1,7 @@
 import type { JwtUserPayload } from '@shared/interfaces/authenticated-request.interface';
 import type { RawRow } from '@shared/spreadsheet/column-def';
 import type { ImportPlan } from './import-validation';
+import type { GivenAnswer } from './places/place-plan';
 
 export interface FailedRow {
   row: number;
@@ -32,12 +33,14 @@ export interface EntityImporter {
     user: JwtUserPayload,
     companyId: string,
     regionCode: string | undefined,
+    answers?: GivenAnswer[],
   ): Promise<ImportPlan>;
   commit(
     file: Express.Multer.File | undefined,
     user: JwtUserPayload,
     companyId: string,
     regionCode: string | undefined,
+    answers?: GivenAnswer[],
   ): Promise<CommitResult>;
 }
 
