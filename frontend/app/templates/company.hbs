@@ -514,14 +514,15 @@
         <h3 class="text-lg font-bold mb-4">Company Information</h3>
         <form
           aria-label="Company Information"
-          class="wu-form"
+          class="wu-form reserve-space"
           novalidate
           {{on "submit" this.saveCompany}}
         >
           <Woven::Field
             @label="Company Name"
             @required={{true}}
-            @error={{this.fieldErrors.formName}}
+            @hint={{this.fieldErrors.formName}}
+            @status={{if this.fieldErrors.formName "error"}}
           >
             <Woven::Input
               id="company-name"

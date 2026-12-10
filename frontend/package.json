@@ -15,7 +15,7 @@
     "test": "tests"
   },
   "scripts": {
-    "build": "pnpm --filter @wovenui/ember build && STRIP_TEST_SELECTORS=${STRIP_TEST_SELECTORS:-true} vite build",
+    "build": "STRIP_TEST_SELECTORS=${STRIP_TEST_SELECTORS:-true} vite build",
     "format": "prettier . --cache --write",
     "lint": "concurrently \"pnpm:lint:*(!fix)\" --names \"lint:\" --prefixColors auto",
     "lint:css": "stylelint \"**/*.css\"",
@@ -26,11 +26,9 @@
     "lint:hbs:fix": "ember-template-lint . --fix",
     "lint:js": "eslint . --cache",
     "lint:js:fix": "eslint . --fix",
-    "start": "concurrently \"pnpm:start:kit\" \"pnpm:start:app\" --names \"kit,app\" --prefixColors auto",
-    "start:app": "vite",
-    "start:kit": "pnpm --filter @wovenui/ember start",
+    "start": "vite",
     "test": "concurrently \"pnpm:lint\" \"pnpm:test:*\" --names \"lint,test:\" --prefixColors auto",
-    "test:ember": "pnpm --filter @wovenui/ember build && vite build --mode development && ember test --path dist"
+    "test:ember": "vite build --mode development && ember test --path dist"
   },
   "devDependencies": {
     "@babel/core": "^7.29.13",
@@ -51,8 +49,7 @@
     "@eslint/js": "^9.39.5",
     "@glimmer/component": "^2.2.1",
     "@rollup/plugin-babel": "^7.1.0",
-    "@wovenui/components": "^1.4.1",
-    "@wovenui/core": "^2.6.0",
+    "@wovenui/core": "^2.6.1",
     "babel-plugin-ember-template-compilation": "^4.0.1",
     "concurrently": "^9.2.5",
     "decorator-transforms": "^2.4.0",
@@ -93,7 +90,7 @@
   },
   "dependencies": {
     "@ember/string": "^4.0.1",
-    "@wovenui/ember": "workspace:*",
+    "@wovenui/ember": "^1.0.1",
     "chart.js": "4.5.1",
     "ember-lifeline": "^7.1.0",
     "luxon": "3.7.2",

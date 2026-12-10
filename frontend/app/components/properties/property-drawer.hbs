@@ -7,12 +7,18 @@
   @onClosed={{this.reset}}
 >
   <:body>
-    <form id="property-form" class="wu-form" novalidate {{on "submit" this.save}}>
+    <form
+      id="property-form"
+      class="wu-form reserve-space"
+      novalidate
+      {{on "submit" this.save}}
+    >
       {{#if this.isList}}
         <Woven::Field
           @label="City"
           @required={{true}}
-          @error={{this.fieldErrors.city}}
+          @hint={{this.fieldErrors.city}}
+          @status={{if this.fieldErrors.city "error"}}
         >
           <RemoteAutocomplete
             @listUrl={{this.cityListUrl}}
@@ -29,7 +35,8 @@
           <Woven::Field
             @label="Location / Area"
             @required={{true}}
-            @error={{this.fieldErrors.locality}}
+            @hint={{this.fieldErrors.locality}}
+            @status={{if this.fieldErrors.locality "error"}}
           >
             <RemoteAutocomplete
               @listUrl={{this.localityListUrl}}
@@ -47,7 +54,8 @@
           <Woven::Field
             @label="Asset"
             @required={{true}}
-            @error={{this.fieldErrors.asset}}
+            @hint={{this.fieldErrors.asset}}
+            @status={{if this.fieldErrors.asset "error"}}
           >
             <RemoteAutocomplete
               @listUrl={{this.assetListUrl}}
@@ -71,7 +79,8 @@
           <Woven::Field
             @label="Property Number"
             @required={{true}}
-            @error={{this.fieldErrors.unitNumber}}
+            @hint={{this.fieldErrors.unitNumber}}
+            @status={{if this.fieldErrors.unitNumber "error"}}
             class="grow"
           >
             <Woven::Input
@@ -100,7 +109,8 @@
         <Woven::Field
           @label="Property Kind"
           @required={{true}}
-          @error={{this.fieldErrors.subType}}
+          @hint={{this.fieldErrors.subType}}
+          @status={{if this.fieldErrors.subType "error"}}
           @tooltip="Sets the lease type: homes take residential leases; offices, shops and warehouses take commercial ones."
         >
           <Woven::Dropdown

@@ -17,7 +17,8 @@
     class="mt-4"
     @label="Reason"
     @required={{true}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       id="lease-terminate-reason"

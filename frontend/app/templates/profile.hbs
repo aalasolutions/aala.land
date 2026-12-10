@@ -8,11 +8,16 @@
 
   {{#if this.model}}
     <Woven::Card class="profile-card">
-      <form class="wu-form" novalidate {{on "submit" this.saveProfile}}>
+      <form
+        class="wu-form reserve-space"
+        novalidate
+        {{on "submit" this.saveProfile}}
+      >
         <Woven::Field
           @label="Name"
           @required={{true}}
-          @error={{this.fieldErrors.formName}}
+          @hint={{this.fieldErrors.formName}}
+          @status={{if this.fieldErrors.formName "error"}}
         >
           <Woven::Input
             id="profile-name"

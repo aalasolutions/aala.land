@@ -127,7 +127,7 @@
     data-test-system-price-add-modal
   >
     <:body>
-      <div class="wu-form">
+      <div class="wu-form reserve-space">
         <Woven::Field @label="Kind">
           <Woven::Select
             @value={{this.addKind}}
@@ -141,7 +141,8 @@
             class="narrow"
             @label="Currency"
             @tooltip="Three letter code such as USD."
-            @error={{this.fieldErrors.addCurrency}}
+            @hint={{this.fieldErrors.addCurrency}}
+            @status={{if this.fieldErrors.addCurrency "error"}}
           >
             <Woven::Input
               id="price-currency"
@@ -155,7 +156,8 @@
           </Woven::Field>
           <Woven::Field
             @label="Monthly amount"
-            @error={{this.fieldErrors.addAmount}}
+            @hint={{this.fieldErrors.addAmount}}
+            @status={{if this.fieldErrors.addAmount "error"}}
           >
             <Woven::Input
               id="price-amount"
@@ -171,7 +173,8 @@
         <Woven::Field
           @label="Countries"
           @tooltip="Leave empty for the base price. For a custom price, list 2-letter country codes separated by commas, such as PK, IN."
-          @error={{this.fieldErrors.addCountries}}
+          @hint={{this.fieldErrors.addCountries}}
+          @status={{if this.fieldErrors.addCountries "error"}}
         >
           <Woven::Input
             id="price-countries"
@@ -234,7 +237,7 @@
     data-test-system-price-amount-modal
   >
     <:body>
-      <div class="wu-form">
+      <div class="wu-form reserve-space">
         <p class="text-sm">Current amount:
           {{format-money
             this.amountRow.unitAmount
@@ -244,7 +247,8 @@
           }}</p>
         <Woven::Field
           @label="New monthly amount"
-          @error={{this.fieldErrors.newAmount}}
+          @hint={{this.fieldErrors.newAmount}}
+          @status={{if this.fieldErrors.newAmount "error"}}
         >
           <Woven::Input
             id="price-new-amount"

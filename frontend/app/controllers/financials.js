@@ -14,7 +14,7 @@ import {
 } from 'land/utils/local-date';
 import { dueStatus } from 'land/utils/due-status';
 import { MAX_RANGE_DAYS } from 'land/constants';
-import CellText from '@wovenui/ember/components/woven/cell/text';
+import CellText from '@wovenui/ember/components/cell/text';
 import CellLabel from 'land/components/cell/label';
 import CellStatus from 'land/components/cell/status';
 import CellDate from 'land/components/cell/date';

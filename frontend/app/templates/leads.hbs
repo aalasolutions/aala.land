@@ -31,6 +31,7 @@
     {{#if (eq this.viewMode "agent")}}
       <Woven::Segmented
         @options={{this.stageFilterTabs}}
+        @fit={{true}}
         @value={{this.stageFilter}}
         @onChange={{this.setStageFilter}}
         data-test-lead-stage-filters
@@ -38,6 +39,7 @@
     {{else}}
       <Woven::Segmented
         @options={{this.filterTabs}}
+        @fit={{true}}
         @value={{this.filterType}}
         @onChange={{this.setFilter}}
         data-test-lead-filters

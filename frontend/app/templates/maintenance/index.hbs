@@ -234,7 +234,13 @@
   @onClose={{this.closeDeleteModal}}
   @onConfirm={{this.confirmDelete}}
 >
-  <Woven::Field class="mt-4" @label="Reason" @required={{true}} @error={{this.reasonError}}>
+  <Woven::Field
+    class="mt-4"
+    @label="Reason"
+    @required={{true}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
+  >
     <Woven::Textarea
       id="wo-delete-reason"
       rows="2"

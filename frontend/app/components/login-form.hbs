@@ -19,14 +19,15 @@
   {{else}}
     <form
       data-test-forgot-password-form
-      class="wu-form w-full"
+      class="wu-form reserve-space w-full"
       novalidate
       {{on "submit" this.submitForgotPassword}}
     >
       <Woven::Field
         @label="Email"
         @required={{true}}
-        @error={{this.fieldErrors.resetEmail}}
+        @hint={{this.fieldErrors.resetEmail}}
+        @status={{if this.fieldErrors.resetEmail "error"}}
       >
         <Woven::Input
           id="reset-email"
@@ -71,14 +72,15 @@
 {{else}}
   <form
     data-test-login-form
-    class="wu-form w-full"
+    class="wu-form reserve-space w-full"
     novalidate
     {{on "submit" this.submit}}
   >
     <Woven::Field
       @label="Email"
       @required={{true}}
-      @error={{this.fieldErrors.email}}
+      @hint={{this.fieldErrors.email}}
+      @status={{if this.fieldErrors.email "error"}}
     >
       <Woven::Input
         id="login-email"
@@ -95,7 +97,8 @@
     <Woven::Field
       @label="Password"
       @required={{true}}
-      @error={{this.fieldErrors.password}}
+      @hint={{this.fieldErrors.password}}
+      @status={{if this.fieldErrors.password "error"}}
     >
       <Woven::Input
         id="login-password"

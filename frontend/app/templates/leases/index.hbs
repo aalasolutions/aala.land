@@ -20,6 +20,7 @@
   <:toolbar>
     <Woven::Segmented
       @options={{this.statusTabs}}
+      @fit={{true}}
       @value={{this.status}}
       @onChange={{this.setStatusTab}}
       data-test-lease-status-tabs
@@ -281,7 +282,8 @@
     class="mt-4"
     @label="Reason"
     @required={{true}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       id="lease-delete-reason"
@@ -333,7 +335,8 @@
     class="mt-4"
     @label={{if (eq this.archiveMode "archive") "Reason" "Reason (optional)"}}
     @required={{eq this.archiveMode "archive"}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       id="lease-archive-reason"

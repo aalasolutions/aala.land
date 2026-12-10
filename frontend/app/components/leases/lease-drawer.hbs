@@ -9,7 +9,7 @@
   <:body>
     <form
       id="lease-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{this.loadOnOpen}}
       {{on "submit" this.save}}
@@ -24,7 +24,8 @@
       <Woven::Field
         @label="Property"
         @required={{true}}
-        @error={{this.fieldErrors.unitId}}
+        @hint={{this.fieldErrors.unitId}}
+        @status={{if this.fieldErrors.unitId "error"}}
       >
         <Woven::Dropdown
           id="lease-unit-id"
@@ -78,7 +79,8 @@
           class="grow"
           @required={{true}}
           @label="Number of Cheques"
-          @error={{this.fieldErrors.numberOfCheques}}
+          @hint={{this.fieldErrors.numberOfCheques}}
+          @status={{if this.fieldErrors.numberOfCheques "error"}}
           @tooltip="How many post-dated rent cheques the tenant gives, such as 4 for quarterly or 12 for monthly. Add each cheque under Cheques."
         >
           <Woven::Input
@@ -98,7 +100,8 @@
           class="grow"
           @label="Start Date"
           @required={{true}}
-          @error={{this.fieldErrors.startDate}}
+          @hint={{this.fieldErrors.startDate}}
+          @status={{if this.fieldErrors.startDate "error"}}
         >
           <Woven::Input
             id="lease-start"
@@ -113,7 +116,8 @@
           class="grow"
           @label="End Date"
           @required={{true}}
-          @error={{this.fieldErrors.endDate}}
+          @hint={{this.fieldErrors.endDate}}
+          @status={{if this.fieldErrors.endDate "error"}}
         >
           <Woven::Input
             id="lease-end"
@@ -131,7 +135,8 @@
           class="grow"
           @label="Monthly Rent"
           @required={{true}}
-          @error={{this.fieldErrors.monthlyRent}}
+          @hint={{this.fieldErrors.monthlyRent}}
+          @status={{if this.fieldErrors.monthlyRent "error"}}
         >
           <Woven::Input
             id="lease-rent"

@@ -7,12 +7,18 @@
   @onClosed={{this.reset}}
 >
   <:body>
-    <form id="asset-form" class="wu-form" novalidate {{on "submit" this.save}}>
+    <form
+      id="asset-form"
+      class="wu-form reserve-space"
+      novalidate
+      {{on "submit" this.save}}
+    >
       {{#unless this.isEdit}}
         <Woven::Field
           @label="City"
           @required={{true}}
-          @error={{this.fieldErrors.city}}
+          @hint={{this.fieldErrors.city}}
+          @status={{if this.fieldErrors.city "error"}}
         >
           <RemoteAutocomplete
             @listUrl={{this.cityListUrl}}
@@ -29,7 +35,8 @@
           <Woven::Field
             @label="Location / Area"
             @required={{true}}
-            @error={{this.fieldErrors.locality}}
+            @hint={{this.fieldErrors.locality}}
+            @status={{if this.fieldErrors.locality "error"}}
           >
             <RemoteAutocomplete
               @listUrl={{this.localityListUrl}}
@@ -47,7 +54,8 @@
       <Woven::Field
         @label="Asset Name"
         @required={{true}}
-        @error={{this.fieldErrors.name}}
+        @hint={{this.fieldErrors.name}}
+        @status={{if this.fieldErrors.name "error"}}
       >
         <Woven::Input
           data-test-asset-name

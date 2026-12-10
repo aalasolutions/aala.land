@@ -9,7 +9,7 @@
   <:body>
     <form
       id="email-template-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{on "submit" this.save}}
     >
@@ -18,7 +18,8 @@
           class="grow"
           @label="Template Name"
           @required={{true}}
-          @error={{this.fieldErrors.formName}}
+          @hint={{this.fieldErrors.formName}}
+          @status={{if this.fieldErrors.formName "error"}}
         >
           <Woven::Input
             id="t-name"
@@ -45,7 +46,8 @@
       <Woven::Field
         @label="Subject"
         @required={{true}}
-        @error={{this.fieldErrors.formSubject}}
+        @hint={{this.fieldErrors.formSubject}}
+        @status={{if this.fieldErrors.formSubject "error"}}
       >
         <Woven::Input
           id="t-subject"
@@ -60,7 +62,8 @@
       <Woven::Field
         @label="Body (HTML)"
         @required={{true}}
-        @error={{this.fieldErrors.formBody}}
+        @hint={{this.fieldErrors.formBody}}
+        @status={{if this.fieldErrors.formBody "error"}}
       >
         <Woven::Textarea
           id="t-body"

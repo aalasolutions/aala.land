@@ -397,12 +397,13 @@
     @onClose={{this.closeDealModal}}
   >
     <:body>
-      <div class="wu-form" data-test-deal-form>
+      <div class="wu-form reserve-space" data-test-deal-form>
         <div class="wu-field-row">
           <Woven::Field
             @label="Price"
             @tooltip="Enter the amount that matches the Basis below, either per seat each month or one flat total each month."
-            @error={{this.dealErrors.dealPrice}}
+            @hint={{this.dealErrors.dealPrice}}
+            @status={{if this.dealErrors.dealPrice "error"}}
           >
             <Woven::Input
               id="deal-price"
@@ -418,7 +419,8 @@
             class="narrow"
             @label="Currency"
             @tooltip="Three-letter ISO currency code. This is what the company is billed in from now on."
-            @error={{this.dealErrors.dealCurrency}}
+            @hint={{this.dealErrors.dealCurrency}}
+            @status={{if this.dealErrors.dealCurrency "error"}}
           >
             <Woven::Input
               id="deal-currency"
@@ -449,7 +451,8 @@
         <Woven::Field
           @label="Seats included"
           @tooltip="How many active users this price covers. Extra users above this are billed at the normal per seat rate."
-          @error={{this.dealErrors.dealSeatCap}}
+          @hint={{this.dealErrors.dealSeatCap}}
+          @status={{if this.dealErrors.dealSeatCap "error"}}
         >
           <Woven::Input
             id="deal-seats"
@@ -467,7 +470,8 @@
             class="wide"
             @label="Until"
             @tooltip="The last day this price applies. After it, the company goes back to standard plan pricing."
-            @error={{this.dealErrors.dealUntil}}
+            @hint={{this.dealErrors.dealUntil}}
+            @status={{if this.dealErrors.dealUntil "error"}}
           >
             <Woven::Input
               id="deal-until"
@@ -490,7 +494,8 @@
         <Woven::Field
           @label="Why"
           @required={{true}}
-          @error={{this.dealErrors.dealWhy}}
+          @hint={{this.dealErrors.dealWhy}}
+          @status={{if this.dealErrors.dealWhy "error"}}
         >
           <Woven::Textarea
             id="deal-why"
@@ -538,12 +543,13 @@
     @onClose={{this.closePaymentModal}}
   >
     <:body>
-      <div class="wu-form" data-test-payment-form>
+      <div class="wu-form reserve-space" data-test-payment-form>
         <div class="wu-field-row">
           <Woven::Field
             class="wide"
             @label="Amount"
-            @error={{this.payErrors.payAmount}}
+            @hint={{this.payErrors.payAmount}}
+            @status={{if this.payErrors.payAmount "error"}}
           >
             <Woven::Input
               id="pay-amount"
@@ -559,7 +565,8 @@
             class="narrow"
             @label="Currency"
             @tooltip="Three-letter ISO currency code. It must match the currency the money actually arrived in."
-            @error={{this.payErrors.payCurrency}}
+            @hint={{this.payErrors.payCurrency}}
+            @status={{if this.payErrors.payCurrency "error"}}
           >
             <Woven::Input
               id="pay-currency"
@@ -576,7 +583,8 @@
         <div class="wu-field-row">
           <Woven::Field
             @label="Date received"
-            @error={{this.payErrors.payReceivedAt}}
+            @hint={{this.payErrors.payReceivedAt}}
+            @status={{if this.payErrors.payReceivedAt "error"}}
           >
             <Woven::Input
               id="pay-received"
@@ -589,7 +597,8 @@
           <Woven::Field
             @label="Covers from"
             @tooltip="First day of the period this payment pays for. Paid access runs from here."
-            @error={{this.payErrors.payCoversStart}}
+            @hint={{this.payErrors.payCoversStart}}
+            @status={{if this.payErrors.payCoversStart "error"}}
           >
             <Woven::Input
               id="pay-covers-start"
@@ -602,7 +611,8 @@
           <Woven::Field
             @label="Covers to"
             @tooltip="Last day of the period this payment pays for. Access lapses after this date unless it is renewed."
-            @error={{this.payErrors.payCoversEnd}}
+            @hint={{this.payErrors.payCoversEnd}}
+            @status={{if this.payErrors.payCoversEnd "error"}}
           >
             <Woven::Input
               id="pay-covers-end"
@@ -668,7 +678,7 @@
     @onClose={{this.closeRemedy}}
   >
     <:body>
-      <div class="wu-form" data-test-remedy-form>
+      <div class="wu-form reserve-space" data-test-remedy-form>
         <div class="console-anchor">Payment: {{this.remedyAnchorLabel}}</div>
 
         <div class="flex col gap-2">
@@ -714,7 +724,8 @@
         {{#if this.showRemedyAmount}}
           <Woven::Field
             @label="Amount"
-            @error={{this.remedyErrors.remedyAmount}}
+            @hint={{this.remedyErrors.remedyAmount}}
+            @status={{if this.remedyErrors.remedyAmount "error"}}
           >
             <Woven::Input
               id="remedy-amount"
@@ -732,7 +743,8 @@
         <Woven::Field
           @label="Why"
           @required={{true}}
-          @error={{this.remedyErrors.remedyWhy}}
+          @hint={{this.remedyErrors.remedyWhy}}
+          @status={{if this.remedyErrors.remedyWhy "error"}}
         >
           <Woven::Textarea
             id="remedy-why"
@@ -777,11 +789,12 @@
     @onClose={{this.closeLimitsModal}}
   >
     <:body>
-      <div class="wu-form">
+      <div class="wu-form reserve-space">
         <Woven::Field
           @label="Max users"
           @tooltip="A hard cap on active team members for this company. It overrides the seat limit that comes with their plan."
-          @error={{this.limitErrors.limitMaxUsers}}
+          @hint={{this.limitErrors.limitMaxUsers}}
+          @status={{if this.limitErrors.limitMaxUsers "error"}}
         >
           <Woven::Input
             id="limit-users"
@@ -795,7 +808,8 @@
         <Woven::Field
           @label="Max regions"
           @tooltip="A hard cap on how many regions this company can switch on. It overrides the region limit from their plan."
-          @error={{this.limitErrors.limitMaxRegions}}
+          @hint={{this.limitErrors.limitMaxRegions}}
+          @status={{if this.limitErrors.limitMaxRegions "error"}}
         >
           <Woven::Input
             id="limit-regions"
@@ -809,7 +823,8 @@
         <Woven::Field
           @label="Max properties"
           @tooltip="A hard cap on how many properties this company can create. It overrides the limit from their plan."
-          @error={{this.limitErrors.limitMaxProperties}}
+          @hint={{this.limitErrors.limitMaxProperties}}
+          @status={{if this.limitErrors.limitMaxProperties "error"}}
         >
           <Woven::Input
             id="limit-properties"

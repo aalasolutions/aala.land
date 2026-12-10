@@ -9,7 +9,7 @@
   <:body>
     <form
       id="transaction-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{on "submit" this.save}}
     >
@@ -33,7 +33,8 @@
         <Woven::Field
           @label="Category"
           @required={{true}}
-          @error={{this.categoryError}}
+          @hint={{this.categoryError}}
+          @status={{if this.categoryError "error"}}
           class="grow"
         >
           <Woven::Dropdown
@@ -64,7 +65,8 @@
         <Woven::Field
           @label="Amount"
           @required={{true}}
-          @error={{this.amountError}}
+          @hint={{this.amountError}}
+          @status={{if this.amountError "error"}}
           class="grow"
         >
           <Woven::Input
@@ -94,7 +96,8 @@
         <Woven::Field
           @label={{this.dateLabel}}
           @required={{this.dateRequired}}
-          @error={{this.dateError}}
+          @hint={{this.dateError}}
+          @status={{if this.dateError "error"}}
           class="grow"
         >
           <Woven::Input

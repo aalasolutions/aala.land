@@ -1,9 +1,0 @@
-// Woven::Accordion disabled item: the CSS kit has no disabled state for `details`.
-.wu-accordion-trigger[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: not-allowed;
-
-  &:hover {
-    background: none;
-  }
-}

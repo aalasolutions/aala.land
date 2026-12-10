@@ -467,7 +467,8 @@
       "Reason (optional)"
     }}
     @required={{this.unitActionConfig.reasonRequired}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       rows="2"
