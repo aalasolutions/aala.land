@@ -78,7 +78,7 @@
                   under a minute.</p>
               </div>
               <form
-                class="wu-form w-full"
+                class="wu-form reserve-space w-full"
                 novalidate
                 data-test-onboarding-name-form
                 {{on "submit" this.nextStep}}
@@ -86,7 +86,8 @@
                 <Woven::Field
                   @label="Company Name"
                   @required={{true}}
-                  @error={{this.fieldErrors.companyName}}
+                  @hint={{this.fieldErrors.companyName}}
+                  @status={{if this.fieldErrors.companyName "error"}}
                 >
                   <Woven::Input
                     id="onboarding-company"
@@ -140,7 +141,7 @@
                 </div>
               {{else}}
                 <form
-                  class="wu-form w-full"
+                  class="wu-form reserve-space w-full"
                   novalidate
                   data-test-onboarding-region-form
                   {{on "submit" this.finish}}
@@ -148,7 +149,8 @@
                   <Woven::Field
                     @label="Primary Operating Region"
                     @required={{true}}
-                    @error={{this.fieldErrors.region}}
+                    @hint={{this.fieldErrors.region}}
+                    @status={{if this.fieldErrors.region "error"}}
                   >
                     <Woven::Dropdown
                       @searchable={{true}}

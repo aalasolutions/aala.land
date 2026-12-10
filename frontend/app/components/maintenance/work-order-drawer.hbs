@@ -9,7 +9,7 @@
   <:body>
     <form
       id="work-order-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{this.loadOnOpen}}
       {{on "submit" this.save}}
@@ -17,7 +17,8 @@
       <Woven::Field
         @label="Property"
         @required={{true}}
-        @error={{this.fieldErrors.unitId}}
+        @hint={{this.fieldErrors.unitId}}
+        @status={{if this.fieldErrors.unitId "error"}}
       >
         <Woven::Dropdown
           id="wo-unit"
@@ -33,7 +34,8 @@
       <Woven::Field
         @label="Title"
         @required={{true}}
-        @error={{this.fieldErrors.title}}
+        @hint={{this.fieldErrors.title}}
+        @status={{if this.fieldErrors.title "error"}}
       >
         <Woven::Input
           id="wo-title"
@@ -49,7 +51,8 @@
       <Woven::Field
         @label="Description"
         @required={{true}}
-        @error={{this.fieldErrors.description}}
+        @hint={{this.fieldErrors.description}}
+        @status={{if this.fieldErrors.description "error"}}
       >
         <Woven::Textarea
           id="wo-desc"
@@ -107,7 +110,8 @@
           <Woven::Field
             @label="Cancellation Reason"
             @required={{true}}
-            @error={{this.reasonError}}
+            @hint={{this.reasonError}}
+            @status={{if this.reasonError "error"}}
           >
             <Woven::Textarea
               id="wo-cancel-reason"

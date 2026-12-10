@@ -7,7 +7,12 @@
   @onClosed={{this.reset}}
 >
   <:body>
-    <form id="vendor-form" class="wu-form" novalidate {{on "submit" this.save}}>
+    <form
+      id="vendor-form"
+      class="wu-form reserve-space"
+      novalidate
+      {{on "submit" this.save}}
+    >
       {{#if this.showRegionField}}
         <Woven::Field
           @label="Region"
@@ -28,7 +33,8 @@
       <Woven::Field
         @label="Name"
         @required={{true}}
-        @error={{this.fieldErrors.formName}}
+        @hint={{this.fieldErrors.formName}}
+        @status={{if this.fieldErrors.formName "error"}}
       >
         <Woven::Input
           id="v-name"
@@ -44,7 +50,8 @@
       <Woven::FieldGroup
         @label="Specialty (select one or more)"
         @required={{true}}
-        @error={{this.fieldErrors.formSpecialties}}
+        @hint={{this.fieldErrors.formSpecialties}}
+        @status={{if this.fieldErrors.formSpecialties "error"}}
       >
         <div class="wu-check-group" data-test-vendor-specialty>
           {{#each this.specialtyOptions as |opt|}}

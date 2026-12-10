@@ -212,7 +212,7 @@
   <:body>
     <form
       id={{this.formId}}
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{on "submit" this.saveDocument}}
     >
@@ -242,7 +242,8 @@
         <Woven::Field
           @label="File"
           @required={{true}}
-          @error={{this.fieldErrors.file}}
+          @hint={{this.fieldErrors.file}}
+          @status={{if this.fieldErrors.file "error"}}
         >
           <input
             id="{{this.fieldPrefix}}-file"
@@ -265,7 +266,8 @@
       <Woven::Field
         @label="Document Name"
         @required={{true}}
-        @error={{this.fieldErrors.name}}
+        @hint={{this.fieldErrors.name}}
+        @status={{if this.fieldErrors.name "error"}}
       >
         <Woven::Input
           id="{{this.fieldPrefix}}-name"
@@ -315,7 +317,8 @@
           <Woven::Field
             @label={{picker.fieldLabel}}
             @required={{true}}
-            @error={{this.fieldErrors.record}}
+            @hint={{this.fieldErrors.record}}
+            @status={{if this.fieldErrors.record "error"}}
           >
             <RemoteAutocomplete
               @listUrl={{picker.listUrl}}

@@ -9,7 +9,7 @@
   <:body>
     <form
       id="contact-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{on "submit" this.save}}
     >
@@ -18,7 +18,8 @@
           class="grow"
           @label="First Name"
           @required={{true}}
-          @error={{this.fieldErrors.formFirstName}}
+          @hint={{this.fieldErrors.formFirstName}}
+          @status={{if this.fieldErrors.formFirstName "error"}}
         >
           <Woven::Input
             id="c-fname"
@@ -69,7 +70,8 @@
           class="grow"
           @label="Phone"
           @required={{true}}
-          @error={{this.fieldErrors.formPhone}}
+          @hint={{this.fieldErrors.formPhone}}
+          @status={{if this.fieldErrors.formPhone "error"}}
         >
           <Woven::Input
             id="c-phone"

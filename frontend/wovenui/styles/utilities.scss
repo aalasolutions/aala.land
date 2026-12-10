@@ -1,7 +1,0 @@
-// Directional glyphs (carets, arrows) that are not bidi-mirrored by the font.
-$wu-utility-prefix: "" !default;
-
-[dir="rtl"] .#{$wu-utility-prefix}flip-rtl {
-  display: inline-block;
-  transform: scaleX(-1);
-}

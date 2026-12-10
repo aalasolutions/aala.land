@@ -12,7 +12,7 @@
     <SeatNote @seatInfo={{@seatInfo}} />
     <form
       id="team-invite-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{on "submit" this.send}}
     >
@@ -21,7 +21,8 @@
           class="grow"
           @label="First Name"
           @required={{true}}
-          @error={{this.fieldErrors.inviteFirstName}}
+          @hint={{this.fieldErrors.inviteFirstName}}
+          @status={{if this.fieldErrors.inviteFirstName "error"}}
         >
           <Woven::Input
             id="i-fname"
@@ -36,7 +37,8 @@
           class="grow"
           @label="Last Name"
           @required={{true}}
-          @error={{this.fieldErrors.inviteLastName}}
+          @hint={{this.fieldErrors.inviteLastName}}
+          @status={{if this.fieldErrors.inviteLastName "error"}}
         >
           <Woven::Input
             id="i-lname"
@@ -52,7 +54,8 @@
       <Woven::Field
         @label="Email"
         @required={{true}}
-        @error={{this.fieldErrors.inviteEmail}}
+        @hint={{this.fieldErrors.inviteEmail}}
+        @status={{if this.fieldErrors.inviteEmail "error"}}
       >
         <Woven::Input
           id="i-email"

@@ -12,14 +12,15 @@
     {{/unless}}
     <form
       id="team-member-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{on "submit" this.save}}
     >
       <Woven::Field
         @label="Name"
         @required={{true}}
-        @error={{this.fieldErrors.formName}}
+        @hint={{this.fieldErrors.formName}}
+        @status={{if this.fieldErrors.formName "error"}}
       >
         <Woven::Input
           id="t-name"
@@ -33,7 +34,8 @@
       <Woven::Field
         @label="Email"
         @required={{true}}
-        @error={{this.fieldErrors.formEmail}}
+        @hint={{this.fieldErrors.formEmail}}
+        @status={{if this.fieldErrors.formEmail "error"}}
       >
         <Woven::Input
           id="t-email"
@@ -48,7 +50,8 @@
         <Woven::Field
           @label="Password"
           @required={{true}}
-          @error={{this.fieldErrors.formPassword}}
+          @hint={{this.fieldErrors.formPassword}}
+          @status={{if this.fieldErrors.formPassword "error"}}
         >
           <Woven::Input
             id="t-password"

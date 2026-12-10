@@ -120,7 +120,7 @@
   <:body>
     <form
       id="approve-access-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       {{on "submit" this.confirmApprove}}
     >
       <div class="flex col gap-2" role="radiogroup" aria-label="Access lasts">
@@ -138,7 +138,8 @@
       {{#if (eq this.expiryChoice "date")}}
         <Woven::Field
           @label="Access ends on"
-          @error={{this.expiryDateError}}
+          @hint={{this.expiryDateError}}
+          @status={{if this.expiryDateError "error"}}
         >
           <Woven::Input
             id="access-expiry-date"
@@ -192,7 +193,8 @@
     class="mt-4"
     @label="Reason"
     @required={{true}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       id="access-decision-reason"

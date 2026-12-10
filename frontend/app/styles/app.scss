@@ -1,7 +1,6 @@
 @use "wovenui" as *;
 @use "sass:color";
 @use "@wovenui/ember/styles/index" as *;
-@use "./woven-showcase";
 
 // Shared Chart.js shell: frame, tooltip, screen-reader table.
 @use "./pages/charts";

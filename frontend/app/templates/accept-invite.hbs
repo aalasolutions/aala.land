@@ -18,11 +18,16 @@
         </Woven::Button>
       </div>
     {{else}}
-      <form class="wu-form" novalidate {{on "submit" this.submit}}>
+      <form
+        class="wu-form reserve-space"
+        novalidate
+        {{on "submit" this.submit}}
+      >
         <Woven::Field
           @label="New Password"
           @required={{true}}
-          @error={{this.fieldErrors.password}}
+          @hint={{this.fieldErrors.password}}
+          @status={{if this.fieldErrors.password "error"}}
         >
           <Woven::Input
             id="ai-password"
@@ -37,7 +42,8 @@
         <Woven::Field
           @label="Confirm Password"
           @required={{true}}
-          @error={{this.fieldErrors.confirmPassword}}
+          @hint={{this.fieldErrors.confirmPassword}}
+          @status={{if this.fieldErrors.confirmPassword "error"}}
         >
           <Woven::Input
             id="ai-confirm"

@@ -3,6 +3,3 @@
 
 # compiled output
 /dist/
-
-# kit addon build output
-/wovenui/dist/
