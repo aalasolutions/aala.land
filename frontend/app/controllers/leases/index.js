@@ -3,8 +3,8 @@ import { tracked } from '@glimmer/tracking';
 import { action } from '@ember/object';
 import { service } from '@ember/service';
 import { debounceTask } from 'ember-lifeline';
-import CellText from '@wovenui/ember/components/woven/cell/text';
-import CellLink from '@wovenui/ember/components/woven/cell/link';
+import CellText from '@wovenui/ember/components/cell/text';
+import CellLink from '@wovenui/ember/components/cell/link';
 import CellLabel from 'land/components/cell/label';
 import CellMoney from 'land/components/cell/money';
 import {

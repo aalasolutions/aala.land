@@ -100,16 +100,11 @@
   scrollbar-width: none;
 }
 
-// Without anchor positioning only: while overflowing, the inset becomes border and per-segment selection replaces the thumb, which the anchored thumb no longer needs since it tracks the checked segment while scrolled.
+// Without anchor positioning only: while overflowing, the inset becomes border and the checked segment takes the selected fill.
 @supports (animation-timeline: scroll()) and (not (anchor-name: --a)) {
   .wu-segmented {
     animation: segmented-overflow linear both;
     animation-timeline: scroll(self inline);
-
-    &::before {
-      animation: segmented-overflow-thumb linear both;
-      animation-timeline: scroll(nearest inline);
-    }
   }
 
   .wu-segmented-item:has(:checked) {
@@ -126,13 +121,6 @@
     border-color: var(--wu-bg-alternate);
     outline: var(--wu-border-width-1) solid var(--wu-border-strong);
     outline-offset: calc(-1 * var(--wu-border-width-1));
-  }
-}
-
-@keyframes segmented-overflow-thumb {
-  from,
-  to {
-    opacity: 0;
   }
 }
 
@@ -160,26 +148,6 @@
 
   :where(.wu-stat.lg) .wu-stat-value {
     font-size: var(--wu-font-size-3xl);
-  }
-}
-
-@include media-down(sm) {
-  // Phones: page buttons take their own centered row above the total and page size.
-  nav.wu-pagination {
-    flex-wrap: wrap;
-    justify-content: space-between;
-  }
-
-  .wu-pagination-list {
-    order: -1;
-    flex-basis: 100%;
-    justify-content: center;
-  }
-
-  // Phones: nine page buttons (prev, seven pages, next) fit one row in a 358px list.
-  .wu-pagination .wu-pagination-list :is(.wu-btn, .wu-pagination-ellipsis) {
-    min-inline-size: var(--wu-space-8);
-    padding-inline: var(--wu-space-1);
   }
 }
 

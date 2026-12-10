@@ -1,6 +1,6 @@
 <form
   data-test-signup-form
-  class="wu-form w-full"
+  class="wu-form reserve-space w-full"
   novalidate
   {{on "submit" this.submit}}
 >
@@ -8,7 +8,8 @@
     <Woven::Field
       @label="Your Name"
       @required={{true}}
-      @error={{this.fieldErrors.userName}}
+      @hint={{this.fieldErrors.userName}}
+      @status={{if this.fieldErrors.userName "error"}}
     >
       <Woven::Input
         id="signup-name"
@@ -25,7 +26,8 @@
     <Woven::Field
       @label="Email Address"
       @required={{true}}
-      @error={{this.fieldErrors.email}}
+      @hint={{this.fieldErrors.email}}
+      @status={{if this.fieldErrors.email "error"}}
     >
       <Woven::Input
         id="signup-email"
@@ -45,7 +47,8 @@
     <Woven::Field
       @label="Password"
       @required={{true}}
-      @error={{this.fieldErrors.password}}
+      @hint={{this.fieldErrors.password}}
+      @status={{if this.fieldErrors.password "error"}}
     >
       <Woven::Input
         id="signup-password"
@@ -62,7 +65,8 @@
     <Woven::Field
       @label="Confirm Password"
       @required={{true}}
-      @error={{this.fieldErrors.confirmPassword}}
+      @hint={{this.fieldErrors.confirmPassword}}
+      @status={{if this.fieldErrors.confirmPassword "error"}}
     >
       <Woven::Input
         id="signup-confirm"

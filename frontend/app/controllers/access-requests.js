@@ -2,9 +2,9 @@ import PaginatedController from './paginated-base';
 import { tracked } from '@glimmer/tracking';
 import { action } from '@ember/object';
 import { service } from '@ember/service';
-import CellText from '@wovenui/ember/components/woven/cell/text';
-import CellLink from '@wovenui/ember/components/woven/cell/link';
-import CellPerson from '@wovenui/ember/components/woven/cell/person';
+import CellText from '@wovenui/ember/components/cell/text';
+import CellLink from '@wovenui/ember/components/cell/link';
+import CellPerson from '@wovenui/ember/components/cell/person';
 import CellStatus from 'land/components/cell/status';
 import { localEndOfDayIso, timeAgo, todayInZone } from '../utils/local-date';
 import {

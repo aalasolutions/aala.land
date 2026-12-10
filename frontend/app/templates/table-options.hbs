@@ -25,6 +25,7 @@
   <div class="flex x-center gap-3 wrap" data-test-table-options-toolbar>
     <Woven::Segmented
       @options={{this.roleTabs}}
+      @fit={{true}}
       @value={{this.tag}}
       @onChange={{this.setTag}}
       data-test-role-tabs
@@ -508,7 +509,13 @@
   @onClose={{this.closeDeleteModal}}
   @onConfirm={{this.confirmDelete}}
 >
-  <Woven::Field class="mt-4" @label="Reason" @required={{true}} @error={{this.reasonError}}>
+  <Woven::Field
+    class="mt-4"
+    @label="Reason"
+    @required={{true}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
+  >
     <Woven::Textarea
       id="contact-delete-reason"
       rows="2"

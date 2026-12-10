@@ -1,7 +1,7 @@
 import PaginatedController from './paginated-base';
 import { tracked } from '@glimmer/tracking';
 import { action } from '@ember/object';
-import CellText from '@wovenui/ember/components/woven/cell/text';
+import CellText from '@wovenui/ember/components/cell/text';
 import CellDate from 'land/components/cell/date';
 import CellStatus from 'land/components/cell/status';
 import {

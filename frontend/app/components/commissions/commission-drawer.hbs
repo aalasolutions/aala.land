@@ -12,14 +12,15 @@
     {{/if}}
     <form
       id="commission-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{on "submit" this.save}}
     >
       <Woven::Field
         @label="Agent"
         @required={{true}}
-        @error={{this.fieldErrors.agentId}}
+        @hint={{this.fieldErrors.agentId}}
+        @status={{if this.fieldErrors.agentId "error"}}
       >
         <Woven::Dropdown
           id="commission-agent"
@@ -35,7 +36,8 @@
       <Woven::Field
         @label="Type"
         @required={{true}}
-        @error={{this.fieldErrors.type}}
+        @hint={{this.fieldErrors.type}}
+        @status={{if this.fieldErrors.type "error"}}
       >
         <Woven::Dropdown
           id="commission-type"
@@ -51,7 +53,8 @@
       <Woven::Field
         @label="Gross Amount"
         @required={{true}}
-        @error={{this.fieldErrors.grossAmount}}
+        @hint={{this.fieldErrors.grossAmount}}
+        @status={{if this.fieldErrors.grossAmount "error"}}
         @tooltip="The full value of the deal before any deductions. The commission is worked out from this, so it is not the payout."
       >
         <Woven::Input
@@ -68,7 +71,8 @@
       <Woven::Field
         @label="Commission Rate %"
         @required={{true}}
-        @error={{this.fieldErrors.commissionRate}}
+        @hint={{this.fieldErrors.commissionRate}}
+        @status={{if this.fieldErrors.commissionRate "error"}}
         @tooltip="The share of the gross amount paid as commission. A rate of 2 on a gross of 100,000 pays 2,000."
       >
         <Woven::Input

@@ -20,6 +20,7 @@
   <:toolbar>
     <Woven::Segmented
       @options={{this.filterStatusOptions}}
+      @fit={{true}}
       @value={{this.filterStatus}}
       @onChange={{this.setStatusFilter}}
       data-test-commission-status-filter
@@ -173,7 +174,8 @@
     class="mt-4"
     @label="Reason"
     @required={{true}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       id="commission-cancel-reason"

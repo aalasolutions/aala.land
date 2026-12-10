@@ -3,8 +3,8 @@ import { tracked } from '@glimmer/tracking';
 import { action } from '@ember/object';
 import { service } from '@ember/service';
 import { debounceTask } from 'ember-lifeline';
-import CellPerson from '@wovenui/ember/components/woven/cell/person';
-import CellText from '@wovenui/ember/components/woven/cell/text';
+import CellPerson from '@wovenui/ember/components/cell/person';
+import CellText from '@wovenui/ember/components/cell/text';
 import {
   closeDeleteModal,
   confirmDeleteModal,

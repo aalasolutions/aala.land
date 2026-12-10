@@ -6,7 +6,8 @@
 >
   <Woven::Field
     @label="Know this contact? Enter their number to unlock details"
-    @error={{this.error}}
+    @hint={{this.error}}
+    @status={{if this.error "error"}}
   >
     <div class="flex gap-2 x-center">
       <Woven::Input

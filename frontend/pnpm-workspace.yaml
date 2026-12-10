@@ -1,13 +1,11 @@
-packages:
-  - "wovenui"
-
 allowBuilds:
   "@parcel/watcher": true
   core-js: false
 
 minimumReleaseAgeExclude:
   - '@wovenui/core@2.5.0 || 2.6.0'
-  - '@wovenui/components@1.3.0 || 1.4.1'
+  - '@wovenui/components@1.3.0 || 1.4.1 || 1.4.2'
+  - '@wovenui/ember@0.3.0'
 
 overrides:
   ember-cli-htmlbars: ^7.0.1

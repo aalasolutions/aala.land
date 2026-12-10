@@ -181,7 +181,7 @@
   @onClose={{this.closeRemoveModal}}
 >
   {{#if (eq this.removeStep 1)}}
-    <div class="wu-form" data-test-remove-step-1>
+    <div class="wu-form reserve-space" data-test-remove-step-1>
       <p class="text-muted text-sm">
         Removing
         <strong>{{this.userToRemove.name}}</strong>. Their leads, documents,
@@ -223,7 +223,8 @@
         @label="Reassign records to"
         @required={{true}}
         @tooltip="Who takes over this person's leads, documents, commissions and work orders. Someone must be chosen."
-        @error={{this.removeTargetError}}
+        @hint={{this.removeTargetError}}
+        @status={{if this.removeTargetError "error"}}
       >
         <Woven::Dropdown
           id="remove-target"
@@ -239,7 +240,8 @@
       <Woven::Field
         @label="Reason"
         @required={{true}}
-        @error={{this.removeReasonError}}
+        @hint={{this.removeReasonError}}
+        @status={{if this.removeReasonError "error"}}
       >
         <Woven::Textarea
           id="remove-reason"
@@ -333,7 +335,7 @@
   @onClose={{this.closeTrimModal}}
 >
   {{#if (eq this.trimStep 1)}}
-    <div class="wu-form" data-test-trim-step-1>
+    <div class="wu-form reserve-space" data-test-trim-step-1>
       <p class="text-muted text-sm">
         Downgrading to the Free plan requires exactly one active user. Every
         other member will be deactivated and their records handed to the member
@@ -344,7 +346,8 @@
         @label="Member who stays active (must be a company admin)"
         @tooltip="The Free plan allows one user. Everyone else loses access as soon as you confirm."
         @required={{true}}
-        @error={{this.trimKeepError}}
+        @hint={{this.trimKeepError}}
+        @status={{if this.trimKeepError "error"}}
       >
         <Woven::Dropdown
           id="trim-keep"
@@ -360,7 +363,8 @@
       <Woven::Field
         @label="Reason"
         @required={{true}}
-        @error={{this.trimReasonError}}
+        @hint={{this.trimReasonError}}
+        @status={{if this.trimReasonError "error"}}
       >
         <Woven::Textarea
           id="trim-reason"

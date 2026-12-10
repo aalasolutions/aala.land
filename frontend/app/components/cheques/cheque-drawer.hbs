@@ -9,7 +9,7 @@
   <:body>
     <form
       id="cheque-form"
-      class="wu-form"
+      class="wu-form reserve-space"
       novalidate
       {{this.loadOnOpen}}
       {{on "submit" this.save}}
@@ -18,7 +18,8 @@
         <Woven::Field
           @label="Cheque Number"
           @required={{true}}
-          @error={{this.fieldErrors.chequeNumber}}
+          @hint={{this.fieldErrors.chequeNumber}}
+          @status={{if this.fieldErrors.chequeNumber "error"}}
           class="grow"
         >
           <Woven::Input
@@ -45,7 +46,8 @@
       <Woven::Field
         @label="Bank Name"
         @required={{true}}
-        @error={{this.fieldErrors.bankName}}
+        @hint={{this.fieldErrors.bankName}}
+        @status={{if this.fieldErrors.bankName "error"}}
       >
         <Woven::Input
           id="chq-bank"
@@ -59,7 +61,8 @@
       <Woven::Field
         @label="Account Holder"
         @required={{true}}
-        @error={{this.fieldErrors.accountHolder}}
+        @hint={{this.fieldErrors.accountHolder}}
+        @status={{if this.fieldErrors.accountHolder "error"}}
       >
         <Woven::Input
           id="chq-holder"
@@ -85,7 +88,8 @@
         <Woven::Field
           @label="Amount"
           @required={{true}}
-          @error={{this.fieldErrors.amount}}
+          @hint={{this.fieldErrors.amount}}
+          @status={{if this.fieldErrors.amount "error"}}
           class="grow"
         >
           <Woven::Input
@@ -102,7 +106,8 @@
         <Woven::Field
           @label="Due Date"
           @required={{true}}
-          @error={{this.fieldErrors.dueDate}}
+          @hint={{this.fieldErrors.dueDate}}
+          @status={{if this.fieldErrors.dueDate "error"}}
           class="grow"
         >
           <Woven::Input

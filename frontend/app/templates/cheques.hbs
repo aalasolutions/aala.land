@@ -266,7 +266,8 @@
     <Woven::Field
       @label="Date it cleared"
       @required={{true}}
-      @error={{this.clearError}}
+      @hint={{this.clearError}}
+      @status={{if this.clearError "error"}}
     >
       <Woven::Input
         id="cheque-cleared-date"
@@ -311,7 +312,8 @@
     class="mt-4"
     @label="Reason"
     @required={{true}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       id="cheque-unclear-reason"
@@ -342,7 +344,8 @@
     class="mt-4"
     @label="Reason"
     @required={{true}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       id="cheque-cancel-reason"
@@ -373,7 +376,8 @@
     class="mt-4"
     @label="Reason"
     @required={{true}}
-    @error={{this.reasonError}}
+    @hint={{this.reasonError}}
+    @status={{if this.reasonError "error"}}
   >
     <Woven::Textarea
       id="cheque-delete-reason"

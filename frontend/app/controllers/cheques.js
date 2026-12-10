@@ -11,7 +11,7 @@ import {
 import { addCalendarDays, toDateOnly, todayInZone } from '../utils/local-date';
 import { formatDate } from '../helpers/format-date';
 import { MAX_BACKDATE_DAYS } from 'land/constants';
-import CellText from '@wovenui/ember/components/woven/cell/text';
+import CellText from '@wovenui/ember/components/cell/text';
 import CellLabel from 'land/components/cell/label';
 import CellStatus from 'land/components/cell/status';
 import CellMoney from 'land/components/cell/money';
