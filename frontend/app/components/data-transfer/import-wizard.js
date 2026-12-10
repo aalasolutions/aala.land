@@ -22,6 +22,8 @@ const STATUS_TAGS = {
 const COUNTS_DESCRIPTION =
   'Skipped rows already exist or repeat an earlier row in the file. Rows with errors are not imported; fix them in the file and upload it again later. A Reason column is not imported.';
 
+const REASON_COLUMN = { name: 'Reason', valuePath: 'reason', width: 400 };
+
 const rowCount = (count) => formatNumber([count], { unit: 'row' });
 
 // Upload, confirm and result steps for any registered transfer entity; the entity-specific copy and columns arrive as args.
@@ -104,7 +106,7 @@ export default class DataTransferImportWizardComponent extends Component {
       { name: 'Row', valuePath: 'row', width: 70 },
       { name: 'Status', valuePath: 'status', width: 110 },
       { name: 'Column', valuePath: 'column', width: 130 },
-      { name: 'Reason', valuePath: 'reason', width: 400 },
+      REASON_COLUMN,
       ...(this.args.valueColumns ?? []).map((column) => ({
         ...column,
         valuePath: `cells.${column.valuePath}`,
@@ -199,7 +201,7 @@ export default class DataTransferImportWizardComponent extends Component {
         ...column,
         valuePath: `cells.${column.valuePath}`,
       })),
-      { name: 'Reason', valuePath: 'reason', width: 400 },
+      REASON_COLUMN,
     ];
   }
 

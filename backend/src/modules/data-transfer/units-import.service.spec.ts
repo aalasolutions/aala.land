@@ -809,7 +809,7 @@ describe('UnitsImportService', () => {
           createdByCompanyId: 'company-uuid-1',
         },
       ]);
-      expect(forget.mock.calls.map(([key]) => key)).toEqual([
+      expect(forget.mock.calls.flat()).toEqual([
         expect.stringContaining(CITY),
         expect.stringContaining(LOCALITY),
         expect.stringContaining('new-locality:Al Malqa'),
@@ -930,7 +930,7 @@ describe('UnitsImportService', () => {
         ),
       ).toEqual(['new-city:punjab-in', 'new-city:punjab']);
       expect(saveAssets.mock.calls[0][0]).toHaveLength(2);
-      expect(forget.mock.calls.map(([key]) => key)).toEqual(
+      expect(forget.mock.calls.flat()).toEqual(
         expect.arrayContaining([
           'ref:cities:punjab',
           'ref:cities:punjab-in',

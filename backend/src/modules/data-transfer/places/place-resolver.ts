@@ -153,15 +153,16 @@ class PlaceResolver {
     level: PlaceLevel,
     open: Map<Place, NameGroup[]>,
   ): Promise<(parent: Place) => ReferenceSiblings> {
+    const none = new ReferenceSiblings([]);
+    if (level !== 'city') return () => none;
     const regions = Array.from(open)
-      .filter(([, groups]) => level === 'city' && groups.length)
+      .filter(([, groups]) => groups.length)
       .map(([region]) => region.id!);
     const cities = await referenceCities(this.manager, regions);
     const siblings = new Map<string, ReferenceSiblings>();
     for (const [region, list] of cities) {
       siblings.set(region, new ReferenceSiblings(list));
     }
-    const none = new ReferenceSiblings([]);
     return (parent: Place) => siblings.get(parent.id ?? '') ?? none;
   }
 

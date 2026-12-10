@@ -214,20 +214,6 @@ export const GEONAMES_ADMIN1_REGIONS: Readonly<
   },
 };
 
-/** Regions with no GeoNames admin1 unit. */
-export const REGIONS_WITHOUT_GEONAMES: readonly string[] = [];
-
-/** GeoNames admin1 units, in countries that have regions, with no region. Empty and 00 mean unknown. */
-export const GEONAMES_ADMIN1_WITHOUT_REGION: Readonly<
-  Record<string, readonly string[]>
-> = {
-  AE: [''],
-  SA: ['00'],
-  EG: ['00'],
-  PK: ['06'],
-  IN: ['01', '14', '52'],
-};
-
 export function geonamesRegionCode(
   country: string,
   admin1Code: string,

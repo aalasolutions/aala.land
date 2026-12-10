@@ -4,16 +4,13 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, DeepPartial, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { Company } from '../companies/entities/company.entity';
-import { Asset } from '../properties/entities/asset.entity';
 import { Unit } from '../properties/entities/unit.entity';
 import {
   assetsCacheKey,
   companyPlacesCacheKey,
 } from '../properties/properties.service';
-import { City } from '../locations/entities/city.entity';
-import { Locality } from '../locations/entities/locality.entity';
 import {
   citiesCacheKey,
   localitiesCacheKey,
@@ -32,7 +29,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { AuditAction } from '../audit/dto/query-audit-logs.dto';
 import { JwtUserPayload } from '@shared/interfaces/authenticated-request.interface';
-import { getRegionByCode, resolveRegions } from '@shared/constants/regions';
+import { resolveRegions } from '@shared/constants/regions';
 import { withCompanyLock } from '@shared/utils/company-lock.util';
 import { normalizePhone, phoneDigitsSql } from '@shared/utils/contact.util';
 import {
@@ -56,18 +53,16 @@ import {
 } from './import-validation';
 import { placeKey, placeName } from './places/place-name';
 import {
-  NEW_PLACES_LISTED,
   PLACE_LEVELS,
   type GivenAnswer,
-  type NewPlaceList,
   type PlaceLevel,
-  type PlacePlan,
 } from './places/place-plan';
+import { resolvePlaces, type PlaceResolution } from './places/place-resolver';
 import {
-  placePath,
-  resolvePlaces,
-  type PlaceResolution,
-} from './places/place-resolver';
+  createMissingPlaces,
+  placePlan,
+  type CreatedPlaces,
+} from './places/new-places';
 import type { Place } from './places/suggestions';
 import { IMPORT_NO_FILE_MESSAGE, sniffImportFile } from './upload.util';
 import type {
@@ -95,13 +90,6 @@ interface Decided {
   asset?: Place;
   ownerId?: string;
   unitId?: string;
-}
-
-// Parents whose cached child lists go stale once the transaction commits.
-interface CreatedPlaces {
-  regionCodes: string[];
-  cityIds: string[];
-  localityIds: string[];
 }
 
 interface OwnerKey {
@@ -151,7 +139,7 @@ export class UnitsImportService implements EntityImporter {
       upload.fileName,
       [],
       decided.map((entry) => entry.planned),
-      placePlan(decided, resolution),
+      placePlan(openAssets(decided), resolution.questions),
     );
   }
 
@@ -175,11 +163,10 @@ export class UnitsImportService implements EntityImporter {
       context,
       answers,
     );
-    await this.forgetPlaces(created);
     const result = toCommitResult(decided.map((entry) => entry.planned));
-    if (result.added > 0) {
-      await this.redis.forget(companyPlacesCacheKey(companyId));
-    }
+    const staleKeys = placeCacheKeys(created);
+    if (result.added > 0) staleKeys.push(companyPlacesCacheKey(companyId));
+    if (staleKeys.length) await this.redis.forget(...staleKeys);
     result.notes = decided.filter(isNoted).map(toNote);
     await this.auditService.log({
       companyId,
@@ -216,8 +203,8 @@ export class UnitsImportService implements EntityImporter {
             answers,
           );
           assertAnswered(resolution);
-          const created = await this.createMissingPlaces(
-            decided,
+          const created = await createMissingPlaces(
+            openAssets(decided),
             context.companyId,
             manager,
           );
@@ -230,18 +217,6 @@ export class UnitsImportService implements EntityImporter {
         throw new ConflictException(PLACE_TAKEN_MESSAGE);
       }
       throw error;
-    }
-  }
-
-  private async forgetPlaces(created: CreatedPlaces): Promise<void> {
-    for (const regionCode of created.regionCodes) {
-      await this.redis.forget(citiesCacheKey(regionCode));
-    }
-    for (const cityId of created.cityIds) {
-      await this.redis.forget(localitiesCacheKey(cityId));
-    }
-    for (const localityId of created.localityIds) {
-      await this.redis.forget(assetsCacheKey(localityId));
     }
   }
 
@@ -405,45 +380,6 @@ export class UnitsImportService implements EntityImporter {
     }
   }
 
-  // Places resolved without an id are inserted once each on the same transaction, parents first.
-  private async createMissingPlaces(
-    rows: Decided[],
-    companyId: string,
-    manager: EntityManager,
-  ): Promise<CreatedPlaces> {
-    const assets = unique(rows.filter(isOpen).map((entry) => entry.asset!));
-    const localities = unique(assets.map((asset) => asset.parent!));
-    const cities = unique(localities.map((locality) => locality.parent!));
-    const common = (place: Place) => ({
-      name: place.name,
-      createdByCompanyId: companyId,
-    });
-    const newCities = await createPlaces<City>(
-      cities,
-      manager.getRepository(City),
-      (city) => ({
-        ...common(city),
-        regionCode: city.parent!.id!,
-        country: getRegionByCode(city.parent!.id!)!.country,
-      }),
-    );
-    const newLocalities = await createPlaces<Locality>(
-      localities,
-      manager.getRepository(Locality),
-      (locality) => ({ ...common(locality), cityId: locality.parent!.id! }),
-    );
-    const newAssets = await createPlaces<Asset>(
-      assets,
-      manager.getRepository(Asset),
-      (asset) => ({ ...common(asset), localityId: asset.parent!.id! }),
-    );
-    return {
-      regionCodes: parentIds(newCities),
-      cityIds: parentIds(newLocalities),
-      localityIds: parentIds(newAssets),
-    };
-  }
-
   protected async insert(
     rows: Decided[],
     context: ImportContext,
@@ -494,30 +430,6 @@ function toNote(entry: Decided): CommitNote {
   };
 }
 
-// Sorted, so parallel commits insert shared places in the same order.
-async function createPlaces<T extends { id: string }>(
-  places: Place[],
-  repository: Repository<T>,
-  toEntity: (place: Place) => DeepPartial<T>,
-): Promise<Place[]> {
-  const missing = places
-    .filter((place) => !place.id)
-    .map((place) => ({ place, order: `${place.parent!.id}|${place.key}` }))
-    .sort((a, b) => (a.order < b.order ? -1 : 1))
-    .map(({ place }) => place);
-  const saved = await repository.save(
-    missing.map((place) => repository.create(toEntity(place))),
-  );
-  saved.forEach((entity, index) => {
-    missing[index].id = entity.id;
-  });
-  return missing;
-}
-
-function parentIds(places: Place[]): string[] {
-  return unique(places.map((place) => place.parent!.id!));
-}
-
 function assertAnswered({ questions, staleAnswers }: PlaceResolution): void {
   if (staleAnswers) throw new BadRequestException(ANSWERS_STALE_MESSAGE);
   if (questions.some(({ answer }) => !answer)) {
@@ -525,35 +437,16 @@ function assertAnswered({ questions, staleAnswers }: PlaceResolution): void {
   }
 }
 
-// A waiting row may still turn out a duplicate, so its places are not counted as new yet.
-function placePlan(decided: Decided[], resolution: PlaceResolution): PlacePlan {
-  const adding = decided.filter(isOpen).map((entry) => entry.asset!);
-  const ready = adding.filter((asset) => !asset.waiting);
-  const assets = unique(ready);
-  const localities = unique(assets.map((asset) => asset.parent!));
-  const cities = unique(localities.map((locality) => locality.parent!));
-  return {
-    questions: resolution.questions,
-    waitingRows: adding.length - ready.length,
-    newPlaces: {
-      cities: newPlaceList(cities),
-      localities: newPlaceList(localities),
-      assets: newPlaceList(assets),
-    },
-  };
+function openAssets(decided: Decided[]): Place[] {
+  return decided.filter(isOpen).map((entry) => entry.asset!);
 }
 
-function newPlaceList(places: Place[]): NewPlaceList {
-  const missing = places
-    .filter((place) => !place.id)
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return {
-    total: missing.length,
-    places: missing.slice(0, NEW_PLACES_LISTED).map((place) => ({
-      name: place.name,
-      parent: placePath(place.parent!),
-    })),
-  };
+function placeCacheKeys(created: CreatedPlaces): string[] {
+  return [
+    ...created.regionCodes.map(citiesCacheKey),
+    ...created.cityIds.map(localitiesCacheKey),
+    ...created.localityIds.map(assetsCacheKey),
+  ];
 }
 
 // Cell errors and regions need no database; the survivors come back as candidates.

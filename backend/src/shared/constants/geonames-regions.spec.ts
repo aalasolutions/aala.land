@@ -1,11 +1,20 @@
 import {
   GEONAMES_ADMIN1_REGIONS,
-  GEONAMES_ADMIN1_WITHOUT_REGION,
-  REGIONS_WITHOUT_GEONAMES,
   geonamesRegionCode,
 } from './geonames-regions';
 import { COUNTRY_NAMES, REGIONS } from './regions';
 import { forEachCityBatch } from '../../database/reference/city-reference.loader';
+
+// GeoNames admin1 units, in countries that have regions, with no region. Empty and 00 mean unknown.
+const GEONAMES_ADMIN1_WITHOUT_REGION: Readonly<
+  Record<string, readonly string[]>
+> = {
+  AE: [''],
+  SA: ['00'],
+  EG: ['00'],
+  PK: ['06'],
+  IN: ['01', '14', '52'],
+};
 
 describe('geonames regions', () => {
   const mapped = Object.entries(GEONAMES_ADMIN1_REGIONS).flatMap(
@@ -17,8 +26,8 @@ describe('geonames regions', () => {
       })),
   );
 
-  it('maps every region once or lists it as unmatched', () => {
-    const codes = [...mapped.map((m) => m.code), ...REGIONS_WITHOUT_GEONAMES];
+  it('maps every region once', () => {
+    const codes = mapped.map((m) => m.code);
     expect(codes.sort()).toEqual(REGIONS.map((r) => r.code).sort());
   });
 

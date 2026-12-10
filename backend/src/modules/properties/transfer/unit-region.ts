@@ -1,5 +1,5 @@
 import { REGIONS, type Region } from '@shared/constants/regions';
-import { plainCellText } from '@shared/utils/name-normalization.util';
+import { placeKey } from '../../data-transfer/places/place-name';
 
 export const REGION_HEADER = 'Region';
 
@@ -15,10 +15,10 @@ export function resolveUnitRegion(
   cells: { country: string; region: string },
   active: Region[],
 ): RegionOutcome {
-  const wanted = key(cells.region);
+  const wanted = placeKey(cells.region);
   const matches = (region: Region) =>
     region.country === cells.country &&
-    (key(region.code) === wanted || key(region.name) === wanted);
+    (placeKey(region.code) === wanted || placeKey(region.name) === wanted);
   const held = active.find(matches);
   if (held) return { code: held.code };
   return {
@@ -26,8 +26,4 @@ export function resolveUnitRegion(
       ? REGION_NOT_ACTIVE_REASON
       : REGION_NOT_IN_COUNTRY_REASON,
   };
-}
-
-function key(text: string): string {
-  return plainCellText(text).toLowerCase();
 }

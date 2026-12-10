@@ -67,9 +67,7 @@ export default class DataTransferPlaceQuestionsComponent extends Component {
   }
 
   get progress() {
-    const answered = this.args.questions.filter(
-      ({ id }) => this.args.answers[id],
-    ).length;
+    const answered = this.total - this.args.unanswered;
     return `${formatNumber([answered])} of ${formatNumber([this.total])} answered`;
   }
 

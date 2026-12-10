@@ -1,3 +1,5 @@
+import type { PlaceAnswerDto } from '../dto/place-answer.dto';
+
 export const PLACE_LEVELS = ['city', 'locality', 'asset'] as const;
 
 export type PlaceLevel = (typeof PLACE_LEVELS)[number];
@@ -12,14 +14,9 @@ export interface PlaceSuggestion {
   population?: number;
 }
 
-export interface PlaceAnswer {
-  use?: string;
-  addAsNew?: true;
-}
+export type GivenAnswer = PlaceAnswerDto;
 
-export interface GivenAnswer extends PlaceAnswer {
-  questionId: string;
-}
+export type PlaceAnswer = Omit<PlaceAnswerDto, 'questionId'>;
 
 export interface PlaceQuestion {
   id: string;
