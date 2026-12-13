@@ -74,11 +74,14 @@ export class UnitsExportService {
     );
     const rows = units.map((unit) => {
       const city = unit.asset?.locality?.city;
+      const region = getRegionByCode(city?.regionCode);
       const owner =
         unit.owner && ownerLevels.get(unit.owner.id) === 'FULL'
           ? unit.owner
           : null;
       return {
+        country: region?.country ?? '',
+        region: region?.name ?? '',
         city: city?.name ?? '',
         locality: unit.asset?.locality?.name ?? '',
         asset: unit.asset?.name ?? '',

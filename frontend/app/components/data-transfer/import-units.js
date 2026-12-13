@@ -1,9 +1,11 @@
 import Component from '@glimmer/component';
 
 export const UNIT_INTRO =
-  'Use the sample file as your starting point. Each row needs a City, Locality, Asset, Unit Number and Sub Type. A locality or asset that is not on file yet is created. Rows whose asset and unit number already exist are skipped. Up to 5,000 rows and 5 MB.';
+  'Use the sample file as your starting point. Each row needs a Country, Region, City, Locality, Asset, Unit Number and Sub Type. Country is the 2-letter country code; the Excel sample lists the allowed values. A city, locality or asset that is not on file yet is created. Rows whose asset and unit number already exist are skipped. Up to 5,000 rows and 5 MB.';
 
 export const UNIT_VALUE_COLUMNS = [
+  { name: 'Country', valuePath: 'country', width: 100 },
+  { name: 'Region', valuePath: 'region', width: 120 },
   { name: 'City', valuePath: 'city', width: 120 },
   { name: 'Locality', valuePath: 'locality', width: 140 },
   { name: 'Asset', valuePath: 'asset', width: 160 },
@@ -23,7 +25,7 @@ export const UNIT_NOTES = {
   ],
 };
 
-// The region comes from the city of each row, so the wizard shows no region picker.
+// The region comes from the Country and Region cells of each row, so the wizard shows no region picker.
 export default class DataTransferImportUnitsComponent extends Component {
   intro = UNIT_INTRO;
   valueColumns = UNIT_VALUE_COLUMNS;

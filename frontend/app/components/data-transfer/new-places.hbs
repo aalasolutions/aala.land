@@ -1,0 +1,36 @@
+{{#if this.levels.length}}
+  <Woven::TableSection @title="New places" data-test-new-places ...attributes>
+    <:body>
+      <p class="text-muted" data-test-new-places-about>
+        These places are not saved yet. Importing creates them, and other
+        companies can then use them too.
+        {{#if @waiting}}
+          More may be added after you answer the names above.
+        {{/if}}
+      </p>
+      <Woven::Accordion
+        @items={{this.levels}}
+        @multiple={{true}}
+        data-test-new-places-list
+        as |level|
+      >
+        <div class="flex col gap-2">
+          <ul class="flex col gap-1">
+            {{#each level.places as |place|}}
+              <li><bdi>
+                  <bdi>{{place.name}}</bdi>
+                  <span class="text-sm text-muted">in
+                    <bdi>{{place.parent}}</bdi></span>
+                </bdi></li>
+            {{/each}}
+          </ul>
+          {{#if level.note}}
+            <p class="text-sm text-muted" data-test-new-places-note>
+              {{level.note}}
+            </p>
+          {{/if}}
+        </div>
+      </Woven::Accordion>
+    </:body>
+  </Woven::TableSection>
+{{/if}}

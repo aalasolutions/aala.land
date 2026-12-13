@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { Company } from '../companies/entities/company.entity';
 import { assertTier } from '@shared/utils/tier.util';
 import { TRANSFER_TIERS } from '@shared/utils/transfer-tiers';
+import { getCountryName, resolveRegions } from '@shared/constants/regions';
 import { JwtUserPayload } from '@shared/interfaces/authenticated-request.interface';
 import type {
   ColumnDef,
@@ -21,7 +22,8 @@ import {
   type EntityImporter,
   type EntityImporters,
 } from './entity-importer';
-import type { ImportPlan } from './import-validation';
+import { REASON_COLUMN, type ImportPlan } from './import-validation';
+import type { GivenAnswer } from './places/place-plan';
 import type { FailedRowDto } from './dto/failed-file.dto';
 import type { NoteRowDto } from './dto/notes-file.dto';
 
@@ -30,12 +32,6 @@ export { TRANSFER_TIERS };
 export interface TemplateFile extends WrittenFile {
   fileName: string;
 }
-
-const REASON_COLUMN: ColumnDef = {
-  header: 'Reason',
-  key: 'reason',
-  type: 'string',
-};
 
 @Injectable()
 export class DataTransferService {
@@ -58,6 +54,11 @@ export class DataTransferService {
     if ('regionCode' in example && regions.length === 1) {
       example.regionCode = regions[0];
     }
+    const [region] = resolveRegions(regions);
+    if ('region' in example && region) {
+      example.country = region.country;
+      example.region = region.name;
+    }
     const file = await writeRows(
       entity.columns,
       [example],
@@ -73,10 +74,11 @@ export class DataTransferService {
     user: JwtUserPayload,
     companyId: string,
     regionCode: string | undefined,
+    answers?: GivenAnswer[],
   ): Promise<ImportPlan> {
     const importer = this.importer(entityName);
     await assertTier(this.companyRepository, companyId, TRANSFER_TIERS.import);
-    return importer.preview(file, user, companyId, regionCode);
+    return importer.preview(file, user, companyId, regionCode, answers);
   }
 
   async commit(
@@ -85,10 +87,11 @@ export class DataTransferService {
     user: JwtUserPayload,
     companyId: string,
     regionCode: string | undefined,
+    answers?: GivenAnswer[],
   ): Promise<CommitResult> {
     const importer = this.importer(entityName);
     await assertTier(this.companyRepository, companyId, TRANSFER_TIERS.import);
-    return importer.commit(file, user, companyId, regionCode);
+    return importer.commit(file, user, companyId, regionCode, answers);
   }
 
   // Stateless: the failed rows come back from the browser and leave as a file with a Reason column.
@@ -163,11 +166,31 @@ function allowedValuesSheet(
 ): ExtraSheet {
   const rows: string[][] = [];
   for (const column of columns) {
-    const values =
-      column.key === 'regionCode' ? regions : (column.enumValues ?? []);
-    for (const value of values) {
-      rows.push([column.header, value]);
+    for (const cells of allowedValues(column, regions)) {
+      rows.push([column.header, ...cells]);
     }
   }
-  return { name: 'Allowed values', headers: ['Column', 'Value'], rows };
+  const headers = ['Column', 'Value'];
+  if (rows.some((row) => row.length > headers.length)) headers.push('Details');
+  return { name: 'Allowed values', headers, rows };
+}
+
+// Each entry is the value, then optional details; the value alone is what the cell takes.
+function allowedValues(column: ColumnDef, regions: string[]): string[][] {
+  switch (column.key) {
+    case 'regionCode':
+      return regions.map((code) => [code]);
+    case 'region':
+      return resolveRegions(regions).map(({ name, country }) => [
+        name,
+        `${country} (${getCountryName(country)})`,
+      ]);
+    case 'country':
+      return Array.from(
+        new Set(resolveRegions(regions).map((region) => region.country)),
+        (country) => [country, getCountryName(country)],
+      );
+    default:
+      return (column.enumValues ?? []).map((value) => [value]);
+  }
 }

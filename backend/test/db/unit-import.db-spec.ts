@@ -8,6 +8,7 @@ import { seedCompany } from './harness';
 import { Company } from '../../src/modules/companies/entities/company.entity';
 import { Asset } from '../../src/modules/properties/entities/asset.entity';
 import { Unit } from '../../src/modules/properties/entities/unit.entity';
+import { City } from '../../src/modules/locations/entities/city.entity';
 import { Locality } from '../../src/modules/locations/entities/locality.entity';
 import {
   OWNER_NOT_FOUND_REASON,
@@ -95,6 +96,7 @@ describe('units import against a real database', () => {
       await dataSource.manager.query('DELETE FROM "cities" WHERE "id" = $1', [
         cityId,
       ]);
+      await dataSource.manager.delete(City, { createdByCompanyId: companyId });
       await dataSource.manager.delete(Company, { id: companyId });
     }
     await dataSource?.destroy();
@@ -120,6 +122,8 @@ describe('units import against a real database', () => {
 
   function row(cells: Record<string, string>): string {
     const values: Record<string, string> = {
+      country: 'SA',
+      region: 'Makkah',
       city: cityName,
       locality: localityName,
       asset: assetName,
@@ -317,13 +321,15 @@ describe('units import against a real database', () => {
     expect(redis.forget).toHaveBeenCalled();
   });
 
-  it('fails a city outside the company regions without touching the catalogue', async () => {
+  it('fails a region the company does not have without touching the catalogue', async () => {
     const before = await dataSource.manager.count(Asset, {
       where: { createdByCompanyId: companyId },
     });
     const result = await service().commit(
       await file('city.csv', [
         row({
+          country: 'AE',
+          region: 'Dubai',
           city: `Nowhere ${randomUUID().slice(0, 8)}`,
           asset: 'Ghost Tower',
           unitNumber: '1',
@@ -334,14 +340,45 @@ describe('units import against a real database', () => {
     );
     expect(result).toMatchObject({ added: 0, skipped: 0, failed: 1 });
     expect(result.failedRows[0]).toMatchObject({
-      column: 'City',
-      reason: 'City not found.',
+      column: 'Region',
+      reason: 'This region is not active for your company.',
     });
     expect(
       await dataSource.manager.count(Asset, {
         where: { createdByCompanyId: companyId },
       }),
     ).toBe(before);
+  });
+
+  it('creates a missing city once with its locality and asset, and reuses it on a second run', async () => {
+    const newCity = `New City ${randomUUID().slice(0, 8)}`;
+    const lines = [
+      row({ city: newCity, locality: 'L', asset: 'A', unitNumber: '1' }),
+      row({
+        city: newCity.toUpperCase(),
+        locality: 'L',
+        asset: 'A',
+        unitNumber: '2',
+      }),
+    ];
+    const result = await service().commit(
+      await file('city-new.csv', lines),
+      user(),
+      companyId,
+    );
+    expect(result).toMatchObject({ added: 2, skipped: 0, failed: 0 });
+    const again = await service().commit(
+      await file('city-again.csv', lines),
+      user(),
+      companyId,
+    );
+    expect(again).toMatchObject({ added: 0, skipped: 2, failed: 0 });
+    const saved = await dataSource.manager.find(City, {
+      where: { createdByCompanyId: companyId, name: newCity },
+    });
+    expect(saved.map((c) => [c.regionCode, c.country])).toEqual([
+      ['makkah', 'SA'],
+    ]);
   });
 
   it('serializes parallel commits of the same file through the company lock', async () => {
@@ -353,20 +390,25 @@ describe('units import against a real database', () => {
     expect(await count()).toBe(2);
   });
 
-  it('rolls back every unit, locality and asset when a later step in the transaction throws', async () => {
+  it('rolls back every unit, city, locality and asset when a later step in the transaction throws', async () => {
     const newLocality = `Rollback Locality ${randomUUID().slice(0, 8)}`;
+    const newCity = `Rollback City ${randomUUID().slice(0, 8)}`;
     const newAsset = `Rollback Asset ${randomUUID().slice(0, 8)}`;
     await expect(
       service(FailingInsert).commit(
         await file('rollback.csv', [
           ...two(),
           row({ locality: newLocality, asset: newAsset, unitNumber: '9' }),
+          row({ city: newCity, unitNumber: '10' }),
         ]),
         user(),
         companyId,
       ),
     ).rejects.toThrow('insert failed on purpose');
     expect(await count()).toBe(0);
+    expect(
+      await dataSource.manager.count(City, { where: { name: newCity } }),
+    ).toBe(0);
     expect(
       await dataSource.manager.count(Locality, {
         where: { cityId, name: newLocality },

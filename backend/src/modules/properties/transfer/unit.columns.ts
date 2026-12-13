@@ -1,8 +1,11 @@
 import type { ColumnDef, ParseOutcome } from '@shared/spreadsheet/column-def';
+import { COUNTRY_NAMES } from '@shared/constants/regions';
+import { plainCellText } from '@shared/utils/name-normalization.util';
 import { UnitStatus } from '../entities/unit.entity';
 import { UnitSubType } from '../entities/unit-sub-type.enum';
 import { PropertyType } from '../entities/property-type.enum';
 import { AMENITY_KEYS } from '../amenity-keys';
+import { REGION_HEADER } from './unit-region';
 
 export const AMENITY_SEPARATOR = ';';
 
@@ -30,6 +33,17 @@ function parseEnum(values: readonly string[]) {
   };
 }
 
+function parseCountry(raw: string): ParseOutcome {
+  const cell = plainCellText(raw);
+  if (!/^[a-z]{2}$/i.test(cell)) {
+    return { error: 'Use a 2-letter country code.' };
+  }
+  const value = cell.toUpperCase();
+  return COUNTRY_NAMES[value]
+    ? { value }
+    : { error: 'This country code is not supported.' };
+}
+
 function parseNumber(raw: string): ParseOutcome {
   const value = Number(raw.replace(/,/g, ''));
   return Number.isFinite(value) ? { value } : { error: 'Enter a number.' };
@@ -53,8 +67,23 @@ function parseAmenities(raw: string): ParseOutcome {
   return { value: Array.from(new Set(keys)) };
 }
 
-// Mirrors unit.entity.ts, asset.entity.ts and the locations entities; the region comes from the city.
+// Mirrors unit.entity.ts, asset.entity.ts and the locations entities; Country and Region resolve the region of the row.
 export const UNIT_COLUMNS: ColumnDef[] = [
+  {
+    header: 'Country',
+    key: 'country',
+    type: 'string',
+    required: true,
+    maxLength: 2,
+    parse: parseCountry,
+  },
+  {
+    header: REGION_HEADER,
+    key: 'region',
+    type: 'string',
+    required: true,
+    maxLength: 255,
+  },
   {
     header: 'City',
     key: 'city',
@@ -143,10 +172,13 @@ export const UNIT_EXPORT_ONLY_COLUMNS: ColumnDef[] = [
 export const UNIT_EXPORT_ONLY_HEADERS: readonly string[] =
   UNIT_EXPORT_ONLY_COLUMNS.map((column) => column.header);
 
+// Country and Region are filled per company; the place names are placeholders because an imported example row creates them.
 export const UNIT_TEMPLATE_EXAMPLE: Record<string, string> = {
-  city: 'Riyadh',
-  locality: 'Al Olaya',
-  asset: 'Olaya Towers',
+  country: '',
+  region: '',
+  city: 'Example City',
+  locality: 'Example Locality',
+  asset: 'Example Building',
   unitNumber: '1204',
   subType: UnitSubType.APARTMENT,
   status: UnitStatus.AVAILABLE,
@@ -158,8 +190,8 @@ export const UNIT_TEMPLATE_EXAMPLE: Record<string, string> = {
   floor: '12',
   amenities: ['covered_parking', 'gym'].join(AMENITY_SEPARATOR),
   description: 'Corner unit with city view',
-  ownerFirstName: 'Sara',
-  ownerLastName: 'Al Mansoori',
-  ownerPhone: '+966501234567',
-  ownerEmail: 'sara@example.com',
+  ownerFirstName: 'Example',
+  ownerLastName: 'Owner',
+  ownerPhone: '5555550123',
+  ownerEmail: 'owner@example.com',
 };

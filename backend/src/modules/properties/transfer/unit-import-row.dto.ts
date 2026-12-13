@@ -20,6 +20,16 @@ import { UnitSubType } from '../entities/unit-sub-type.enum';
 export class UnitImportRowDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(2)
+  country: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  region: string;
+
+  @IsString()
+  @IsNotEmpty()
   @MaxLength(255)
   city: string;
 

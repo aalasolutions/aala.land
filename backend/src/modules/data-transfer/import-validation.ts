@@ -7,12 +7,24 @@ import type {
   RawRow,
 } from '@shared/spreadsheet/column-def';
 import type { CommitResult } from './entity-importer';
+import { emptyPlacePlan, type PlacePlan } from './places/place-plan';
 
 export const IMPORT_MAX_ROWS = 5000;
 export const IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 export const IMPORT_CHUNK = 500;
 
 export type RowStatus = 'add' | 'skip' | 'error';
+
+// Added to the failed-rows and notes downloads; an uploaded file may carry it and it is dropped on import.
+export const REASON_COLUMN: ColumnDef = {
+  header: 'Reason',
+  key: 'reason',
+  type: 'string',
+};
+
+export function importIgnoredHeaders(exportOnly: readonly string[]): string[] {
+  return [...exportOnly, REASON_COLUMN.header];
+}
 
 // Spreadsheet row numbers: the header is row 1, so the first data row is 2.
 export const FIRST_DATA_ROW = 2;
@@ -25,7 +37,7 @@ export interface PlannedRow {
   values?: RawRow;
 }
 
-export interface ImportPlan {
+export interface ImportPlan extends PlacePlan {
   fileName: string;
   willAdd: number;
   willSkip: number;
@@ -142,6 +154,7 @@ export function summarize(
   fileName: string,
   fileErrors: FileError[],
   rows: PlannedRow[],
+  places: PlacePlan = emptyPlacePlan(),
 ): ImportPlan {
   let willAdd = 0;
   let willSkip = 0;
@@ -151,7 +164,7 @@ export function summarize(
     else if (row.status === 'skip') willSkip += 1;
     else failed += 1;
   }
-  return { fileName, willAdd, willSkip, failed, fileErrors, rows };
+  return { fileName, willAdd, willSkip, failed, fileErrors, rows, ...places };
 }
 
 // Added and skipped rows only count; error rows come back with their uploaded values and the reason.
@@ -180,6 +193,16 @@ export function toCommitResult(rows: PlannedRow[]): CommitResult {
     });
   }
   return result;
+}
+
+export function unique<T>(items: T[]): T[] {
+  return Array.from(new Set(items));
+}
+
+export function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const values = map.get(key);
+  if (values) values.push(value);
+  else map.set(key, [value]);
 }
 
 export function* chunks<T>(items: T[], size = IMPORT_CHUNK): Generator<T[]> {

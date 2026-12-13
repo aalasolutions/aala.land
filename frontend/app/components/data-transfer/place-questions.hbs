@@ -1,0 +1,108 @@
+<Woven::TableSection
+  @title="Check these names"
+  data-test-place-questions
+  ...attributes
+>
+  <:meta>
+    <span class="text-sm text-muted" role="status" data-test-place-progress>
+      <bdi>{{this.progress}}</bdi>
+    </span>
+  </:meta>
+  <:body>
+    <Woven::Card>
+      <div class="flex col gap-4">
+        <p class="text-muted">
+          These names look like other names. Choose the right one, or add the
+          name as new. You can change an answer until you import. An answer can
+          bring up more names, which are added at the end.
+        </p>
+        {{#each this.visible key="id" as |question index|}}
+          {{#if index}}
+            <Woven::Divider />
+          {{/if}}
+          <Woven::FieldGroup
+            id="place-{{question.id}}"
+            tabindex="-1"
+            disabled={{@disabled}}
+            aria-describedby="place-{{question.id}}-about"
+            data-test-place-question={{question.id}}
+            data-test-place-answered={{if question.chosen "true" "false"}}
+            {{this.focusWhenRequested question.id}}
+          >
+            <legend
+              class="wu-field-group-legend {{if question.chosen 'text-muted'}}"
+              data-test-place-name
+            ><bdi>{{question.name}}</bdi></legend>
+            <div
+              class="flex col gap-1"
+              id="place-{{question.id}}-about"
+              data-test-place-about
+            >
+              <span class="text-sm text-muted">
+                <bdi>
+                  {{question.levelName}}
+                  in
+                  <bdi>{{question.parent}}</bdi>
+                </bdi>
+              </span>
+              <span class="flex x-center gap-2 text-sm text-muted">
+                <Woven::Tag
+                  @variant={{if question.chosen "success" "warning"}}
+                  @text={{if question.chosen "Answered" "Not answered"}}
+                  data-test-place-state
+                />
+                <bdi>{{format-number question.rows unit="row"}}</bdi>
+              </span>
+            </div>
+            <div class="flex col gap-2">
+              {{#each question.choices key="id" as |choice|}}
+                <Woven::Radio
+                  @name="place-{{question.id}}"
+                  @value={{choice.id}}
+                  @checked={{eq question.chosen choice.id}}
+                  @onChange={{fn @onAnswer question.id}}
+                  data-test-place-choice={{choice.id}}
+                >
+                  Use
+                  <bdi>{{choice.name}}</bdi>
+                  <span class="text-muted">({{choice.note}})</span>
+                </Woven::Radio>
+              {{/each}}
+              <Woven::Radio
+                @name="place-{{question.id}}"
+                @value={{this.addAsNew}}
+                @checked={{eq question.chosen this.addAsNew}}
+                @onChange={{fn @onAnswer question.id}}
+                data-test-place-choice={{this.addAsNew}}
+              >
+                Add
+                <bdi>{{question.name}}</bdi>
+                as new
+              </Woven::Radio>
+            </div>
+          </Woven::FieldGroup>
+        {{/each}}
+        {{#if this.hasUnanswered}}
+          <div>
+            <Woven::Button
+              @variant="subtle"
+              data-test-place-unanswered
+              {{on "click" this.goToUnanswered}}
+            >
+              Go to the first unanswered name
+            </Woven::Button>
+          </div>
+        {{/if}}
+        {{#if (gt this.total this.perPage)}}
+          <Woven::Pagination
+            @page={{this.page}}
+            @perPage={{this.perPage}}
+            @total={{this.total}}
+            @onPageChange={{this.goToPage}}
+            data-test-place-pages
+          />
+        {{/if}}
+      </div>
+    </Woven::Card>
+  </:body>
+</Woven::TableSection>

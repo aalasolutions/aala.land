@@ -4,15 +4,24 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileTypeFromFile } from 'file-type';
+import { DataTransferService } from './data-transfer.service';
+import type { GivenAnswer } from './places/place-plan';
 import {
+  ANSWERS_MISSING_MESSAGE,
+  ANSWERS_STALE_MESSAGE,
   OWNER_NOT_FOUND_REASON,
   PLACE_TAKEN_MESSAGE,
+  SAMPLE_ROW_REASON,
   UnitsImportService,
 } from './units-import.service';
 import { Asset } from '../properties/entities/asset.entity';
+import { City } from '../locations/entities/city.entity';
 import { Locality } from '../locations/entities/locality.entity';
 import { Unit } from '../properties/entities/unit.entity';
-import { UNIT_COLUMNS } from '../properties/transfer/unit.columns';
+import {
+  UNIT_COLUMNS,
+  UNIT_TEMPLATE_EXAMPLE,
+} from '../properties/transfer/unit.columns';
 
 const HEADERS = UNIT_COLUMNS.map((column) => column.header).join(',');
 
@@ -30,6 +39,8 @@ const ASSET = '33333333-3333-4333-8333-333333333333';
 const OWNER = '44444444-4444-4444-8444-444444444444';
 
 interface Cells {
+  country?: string;
+  region?: string;
   city?: string;
   locality?: string;
   asset?: string;
@@ -53,6 +64,8 @@ interface Cells {
 // One CSV line in template column order; blanks stay blank.
 function row(cells: Cells): string {
   const values: Cells = {
+    country: 'SA',
+    region: 'Makkah',
     city: 'Riyadh',
     locality: 'Al Olaya',
     asset: 'Olaya Towers',
@@ -70,14 +83,15 @@ describe('UnitsImportService', () => {
   let dir: string;
   let service: UnitsImportService;
   let regions: string[];
-  let cities: { id: string; key: string }[];
-  let localities: { id: string; parent: string; key: string }[];
-  let assets: { id: string; parent: string; key: string }[];
+  let cities: { id: string; parent: string; name: string }[];
+  let localities: { id: string; parent: string; name: string }[];
+  let assets: { id: string; parent: string; name: string }[];
   let units: { asset_id: string; key: string }[];
   let phones: { id: string; digits: string }[];
   let emails: { id: string; email: string }[];
   const query = jest.fn();
   const save = jest.fn();
+  const saveCities = jest.fn();
   const saveLocalities = jest.fn();
   const saveAssets = jest.fn();
   const log = jest.fn();
@@ -89,18 +103,30 @@ describe('UnitsImportService', () => {
 
   beforeEach(() => {
     regions = ['makkah'];
-    cities = [{ id: CITY, key: 'riyadh' }];
-    localities = [{ id: LOCALITY, parent: CITY, key: 'al olaya' }];
-    assets = [{ id: ASSET, parent: LOCALITY, key: 'olaya towers' }];
+    cities = [{ id: CITY, parent: 'makkah', name: 'Riyadh' }];
+    localities = [{ id: LOCALITY, parent: CITY, name: 'Al Olaya' }];
+    assets = [{ id: ASSET, parent: LOCALITY, name: 'Olaya Towers' }];
     units = [];
     phones = [];
     emails = [];
     query.mockReset();
-    query.mockImplementation((sql: string) => {
+    const saved = (places: typeof cities) =>
+      Promise.resolve(
+        places.map((place) => ({
+          ...place,
+          normalized: place.name.toLowerCase(),
+        })),
+      );
+    query.mockImplementation((sql: string, parameters: string[][]) => {
       if (sql.includes('pg_advisory_xact_lock')) return Promise.resolve([]);
-      if (sql.includes('FROM "cities"')) return Promise.resolve(cities);
-      if (sql.includes('FROM "localities"')) return Promise.resolve(localities);
-      if (sql.includes('FROM "assets"')) return Promise.resolve(assets);
+      if (sql.includes('unnest')) {
+        return Promise.resolve(
+          parameters[0].map((name) => ({ normalized: name.toLowerCase() })),
+        );
+      }
+      if (sql.includes('FROM "cities"')) return saved(cities);
+      if (sql.includes('FROM "localities"')) return saved(localities);
+      if (sql.includes('FROM "assets"')) return saved(assets);
       if (sql.includes('FROM "units"')) return Promise.resolve(units);
       if (sql.includes('"phone"')) return Promise.resolve(phones);
       if (sql.includes('"email"')) return Promise.resolve(emails);
@@ -112,6 +138,15 @@ describe('UnitsImportService', () => {
         entities.map((entity, index) => ({
           ...entity,
           id: `unit-${index + 1}`,
+        })),
+      ),
+    );
+    saveCities.mockReset();
+    saveCities.mockImplementation((entities: { regionCode: string }[]) =>
+      Promise.resolve(
+        entities.map((entity) => ({
+          ...entity,
+          id: `new-city:${entity.regionCode}`,
         })),
       ),
     );
@@ -145,6 +180,7 @@ describe('UnitsImportService', () => {
     };
     const repositories = new Map<unknown, jest.Mock>([
       [Unit, save],
+      [City, saveCities],
       [Locality, saveLocalities],
       [Asset, saveAssets],
     ]);
@@ -178,12 +214,12 @@ describe('UnitsImportService', () => {
     } as Express.Multer.File;
   }
 
-  function preview(file: Express.Multer.File) {
-    return service.preview(file, USER, 'company-uuid-1');
+  function preview(file: Express.Multer.File, answers?: GivenAnswer[]) {
+    return service.preview(file, USER, 'company-uuid-1', undefined, answers);
   }
 
-  function commit(file: Express.Multer.File) {
-    return service.commit(file, USER, 'company-uuid-1');
+  function commit(file: Express.Multer.File, answers?: GivenAnswer[]) {
+    return service.commit(file, USER, 'company-uuid-1', undefined, answers);
   }
 
   describe('cells', () => {
@@ -214,13 +250,17 @@ describe('UnitsImportService', () => {
           row({ subType: '' }),
           row({ unitNumber: '' }),
           row({ locality: '' }),
+          row({ country: '' }),
+          row({ region: '' }),
         ]),
       );
-      expect(plan.failed).toBe(3);
+      expect(plan.failed).toBe(5);
       expect(plan.rows.map((r) => [r.column, r.reason])).toEqual([
         ['Sub Type', 'This cell is required.'],
         ['Unit Number', 'This cell is required.'],
         ['Locality', 'This cell is required.'],
+        ['Country', 'This cell is required.'],
+        ['Region', 'This cell is required.'],
       ]);
     });
 
@@ -258,6 +298,68 @@ describe('UnitsImportService', () => {
       expect(plan.rows[0].values).toMatchObject({ subType: 'FLAT' });
     });
 
+    it.each([['Makkah'], ['MAKKAH'], ['makkah']])(
+      'accepts a lower case country code with the region "%s"',
+      async (region) => {
+        const plan = await preview(
+          await upload('lower.csv', [row({ country: ' sa ', region })]),
+        );
+        expect(plan.rows).toEqual([{ row: 2, status: 'add' }]);
+      },
+    );
+
+    it('refuses anything but a supported 2-letter code in Country', async () => {
+      const plan = await preview(
+        await upload('country.csv', [
+          row({ country: 'UAE' }),
+          row({ country: 'KSA' }),
+          row({ country: 'USA' }),
+          row({ country: 'Saudi Arabia' }),
+          row({ country: 'ZZ' }),
+        ]),
+      );
+      const code = ['Country', 'Use a 2-letter country code.'];
+      expect(plan.rows.map((r) => [r.column, r.reason])).toEqual([
+        code,
+        code,
+        code,
+        code,
+        ['Country', 'This country code is not supported.'],
+      ]);
+      expect(plan.rows[0].values).toMatchObject({ country: 'UAE' });
+    });
+
+    it('refuses a file without the Country and Region columns, even for one region', async () => {
+      const plan = await preview(
+        await upload(
+          'old.csv',
+          ['Riyadh,Al Olaya,Olaya Towers,1204,APARTMENT'],
+          'City,Locality,Asset,Unit Number,Sub Type',
+        ),
+      );
+      expect(plan.rows).toEqual([]);
+      expect(plan.fileErrors).toEqual([
+        {
+          code: 'MISSING_HEADER',
+          header: 'Country',
+          message: 'Required column "Country" is missing.',
+        },
+        {
+          code: 'MISSING_HEADER',
+          header: 'Region',
+          message: 'Required column "Region" is missing.',
+        },
+      ]);
+    });
+
+    it('refuses every row of a company without regions', async () => {
+      regions = [];
+      const plan = await preview(await upload('no-regions.csv', [row({})]));
+      expect(plan.rows.map((r) => [r.column, r.reason])).toEqual([
+        ['Region', 'This region is not active for your company.'],
+      ]);
+    });
+
     it('reports an unknown header as a file error and ignores Created At', async () => {
       const bad = await preview(
         await upload('bad-header.csv', ['Riyadh,x'], 'City,Tower'),
@@ -270,12 +372,47 @@ describe('UnitsImportService', () => {
       const exported = await preview(
         await upload(
           'exported.csv',
-          ['Riyadh,Al Olaya,Olaya Towers,1204,APARTMENT,2026-01-01 10:00'],
-          'City,Locality,Asset,Unit Number,Sub Type,Created At',
+          [
+            'SA,Makkah,Riyadh,Al Olaya,Olaya Towers,1204,APARTMENT,2026-01-01 10:00',
+          ],
+          'Country,Region,City,Locality,Asset,Unit Number,Sub Type,Created At',
         ),
       );
       expect(exported.fileErrors).toEqual([]);
       expect(exported.rows[0]).toMatchObject({ row: 2, status: 'add' });
+    });
+
+    it('refuses the sample row, whatever its case, spacing and other cells', async () => {
+      const sample = { ...UNIT_TEMPLATE_EXAMPLE, country: 'SA' };
+      const lines = [
+        row({ ...sample, region: 'Makkah' }),
+        row({
+          city: ' EXAMPLE  city ',
+          locality: 'example\u00a0Locality',
+          asset: 'Example\u200b Building',
+          unitNumber: '7',
+        }),
+        row({ ...sample, region: 'Dubai', country: 'AE' }),
+        row({ ...sample, region: 'Makkah', asset: 'Own Building' }),
+      ];
+      const plan = await preview(await upload('sample.csv', lines));
+      expect(plan).toMatchObject({ willAdd: 1, failed: 3 });
+      expect(plan.newPlaces.assets.places).toEqual([
+        expect.objectContaining({ name: 'Own Building' }),
+      ]);
+      const result = await commit(await upload('sample.csv', lines));
+      expect(result.added).toBe(1);
+      expect(result.failedRows.map((r) => [r.row, r.column, r.reason])).toEqual(
+        [
+          [2, undefined, SAMPLE_ROW_REASON],
+          [3, undefined, SAMPLE_ROW_REASON],
+          [4, undefined, SAMPLE_ROW_REASON],
+        ],
+      );
+      expect(result.failedRows[0].values).toMatchObject({
+        city: 'Example City',
+        asset: 'Example Building',
+      });
     });
 
     it('treats an owner with a name but no phone or email as not found, never as an error', async () => {
@@ -357,31 +494,82 @@ describe('UnitsImportService', () => {
       ]);
     });
 
-    it('fails a city that is not in the company regions and one that is in several', async () => {
-      cities = [
-        { id: CITY, key: 'riyadh' },
-        { id: 'other-city', key: 'riyadh' },
-      ];
+    it('keeps the same place names in two regions apart', async () => {
+      regions = ['punjab', 'punjab-in'];
+      cities = [];
       const plan = await preview(
-        await upload('cities.csv', [
-          row({ city: 'Jeddah' }),
-          row({ city: 'Riyadh' }),
+        await upload('two-regions.csv', [
+          row({ country: 'PK', region: 'Punjab', city: 'Lahore' }),
+          row({ country: 'IN', region: 'Punjab', city: 'Lahore' }),
+          row({ country: 'in', region: 'punjab-in', city: 'LAHORE' }),
         ]),
       );
-      expect(plan.rows[0]).toMatchObject({
-        status: 'error',
-        column: 'City',
-        reason: 'City not found.',
+      expect(plan).toMatchObject({ willAdd: 2, willSkip: 1, failed: 0 });
+      expect(plan.rows[2]).toMatchObject({
+        status: 'skip',
+        reason: 'Duplicate of row 3',
       });
-      expect(plan.rows[1]).toMatchObject({
-        status: 'error',
-        column: 'City',
-        reason: 'City is in more than one of your regions.',
-      });
+    });
+
+    it('reads a region name and its code as the same duplicate key', async () => {
+      const plan = await preview(
+        await upload('region-code.csv', [
+          row({}),
+          row({ region: 'MAKKAH' }),
+          row({ country: 'sa', region: 'makkah' }),
+        ]),
+      );
+      expect(plan).toMatchObject({ willAdd: 1, willSkip: 2, failed: 0 });
+      expect(plan.rows[2].reason).toBe('Duplicate of row 2');
+    });
+
+    it('never lets a row with a region error claim the duplicate key', async () => {
+      regions = ['makkah', 'punjab'];
+      const plan = await preview(
+        await upload('region-error.csv', [
+          row({ region: 'Punjab' }),
+          row({}),
+          row({ country: 'AE', region: 'Dubai' }),
+        ]),
+      );
+      expect(plan.rows.map((r) => [r.status, r.column, r.reason])).toEqual([
+        [
+          'error',
+          'Region',
+          'Region not found in this country. Check both cells.',
+        ],
+        ['add', undefined, undefined],
+        ['error', 'Region', 'This region is not active for your company.'],
+      ]);
+      expect(plan.rows[2].values).toMatchObject({ region: 'Dubai' });
+    });
+
+    it('looks a city up in the region of its own row', async () => {
+      regions = ['makkah', 'riyadh'];
+      cities = [{ id: CITY, parent: 'riyadh', name: 'Riyadh' }];
+      units = [{ asset_id: ASSET, key: '1204' }];
+      const plan = await preview(
+        await upload('city-region.csv', [
+          row({ region: 'Riyadh' }),
+          row({ region: 'Makkah' }),
+        ]),
+      );
+      expect(plan.rows.map((r) => r.status)).toEqual(['skip', 'add']);
       const citiesCall = query.mock.calls.find(([sql]) =>
         (sql as string).includes('FROM "cities"'),
       );
-      expect(citiesCall?.[1]).toEqual([['makkah'], ['jeddah', 'riyadh']]);
+      expect(citiesCall?.[0]).toContain('"region_code" = ANY($1::varchar[])');
+      expect(citiesCall?.[1]).toEqual([['riyadh', 'makkah']]);
+    });
+
+    it('plans a city that is not on file as an add and creates nothing', async () => {
+      const plan = await preview(
+        await upload('new-city.csv', [row({ city: 'Jeddah' })]),
+      );
+      expect(plan).toMatchObject({ willAdd: 1, willSkip: 0, failed: 0 });
+      expect(saveCities).not.toHaveBeenCalled();
+      expect(saveLocalities).not.toHaveBeenCalled();
+      expect(forget).not.toHaveBeenCalled();
     });
 
     it('plans a new locality and a new asset as adds without a database duplicate check', async () => {
@@ -397,6 +585,134 @@ describe('UnitsImportService', () => {
           (sql as string).includes('FROM "units"'),
         ),
       ).toBe(false);
+    });
+  });
+
+  describe('look-alike places', () => {
+    const lines = () => [
+      row({ unitNumber: '1' }),
+      row({ asset: 'Olaya Tower', unitNumber: '1' }),
+      row({ asset: 'Olaya Tower', unitNumber: '2' }),
+      row({ city: 'Jeddah', unitNumber: '3' }),
+    ];
+
+    it('lists questions, waiting rows and new places without changing the row status', async () => {
+      const plan = await preview(await upload('ask.csv', lines()));
+      expect(plan).toMatchObject({ willAdd: 4, waitingRows: 2 });
+      expect(plan.questions).toEqual([
+        {
+          id: expect.stringMatching(/^[0-9a-f]{32}$/),
+          level: 'asset',
+          name: 'Olaya Tower',
+          parent: 'Al Olaya, Riyadh, Makkah, SA',
+          rows: 2,
+          suggestions: [
+            { id: `saved:${ASSET}`, kind: 'saved', name: 'Olaya Towers' },
+          ],
+          answer: null,
+        },
+      ]);
+      expect(plan.newPlaces).toEqual({
+        cities: {
+          total: 1,
+          places: [{ name: 'Jeddah', parent: 'Makkah, SA' }],
+        },
+        localities: {
+          total: 1,
+          places: [{ name: 'Al Olaya', parent: 'Jeddah, Makkah, SA' }],
+        },
+        assets: {
+          total: 1,
+          places: [
+            { name: 'Olaya Towers', parent: 'Al Olaya, Jeddah, Makkah, SA' },
+          ],
+        },
+      });
+    });
+
+    it('finds in-file and saved duplicates on the place an answer points to', async () => {
+      units = [{ asset_id: ASSET, key: '2' }];
+      const [question] = (await preview(await upload('a.csv', lines())))
+        .questions;
+      const plan = await preview(await upload('b.csv', lines()), [
+        { questionId: question.id, use: `saved:${ASSET}` },
+      ]);
+      expect(plan.rows.map((r) => [r.status, r.reason])).toEqual([
+        ['add', undefined],
+        ['skip', 'Duplicate of row 2'],
+        ['skip', 'Already exists in Olaya Towers'],
+        ['add', undefined],
+      ]);
+      expect(plan.waitingRows).toBe(0);
+    });
+
+    it('refuses a commit with an unanswered question and writes nothing', async () => {
+      await expect(
+        commit(await upload('open.csv', lines())),
+      ).rejects.toMatchObject(new BadRequestException(ANSWERS_MISSING_MESSAGE));
+      for (const write of [saveCities, saveLocalities, saveAssets, save, log]) {
+        expect(write).not.toHaveBeenCalled();
+      }
+      expect(forget).not.toHaveBeenCalled();
+    });
+
+    it('ignores unknown and stale answers on preview and refuses them on commit', async () => {
+      const [question] = (await preview(await upload('a.csv', lines())))
+        .questions;
+      for (const answers of [
+        [{ questionId: question.id, use: `saved:${OWNER}` }],
+        [
+          { questionId: question.id, addAsNew: true as const },
+          { questionId: 'unknown', addAsNew: true as const },
+        ],
+      ]) {
+        const plan = await preview(await upload('b.csv', lines()), answers);
+        expect(plan.questions).toHaveLength(1);
+        await expect(
+          commit(await upload('c.csv', lines()), answers),
+        ).rejects.toMatchObject(new BadRequestException(ANSWERS_STALE_MESSAGE));
+      }
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it('commits answered questions onto the chosen or the new place', async () => {
+      const [question] = (await preview(await upload('a.csv', lines())))
+        .questions;
+      const used = await commit(await upload('b.csv', lines()), [
+        { questionId: question.id, use: `saved:${ASSET}` },
+      ]);
+      expect(used).toMatchObject({ added: 3, skipped: 1 });
+      const added = await commit(await upload('c.csv', lines()), [
+        { questionId: question.id, addAsNew: true },
+      ]);
+      expect(added).toMatchObject({ added: 4, skipped: 0 });
+      expect(
+        saveAssets.mock.calls.map(([entities]) =>
+          entities.map((asset: { name: string }) => asset.name),
+        ),
+      ).toEqual([['Olaya Towers'], ['Olaya Tower', 'Olaya Towers']]);
+    });
+
+    it('refuses a place name of invisible characters only', async () => {
+      const plan = await preview(
+        await upload('blank.csv', [row({ locality: '\u200b' })]),
+      );
+      expect(plan.rows[0]).toMatchObject({
+        status: 'error',
+        column: 'Locality',
+        reason: 'This cell is required.',
+      });
+    });
+
+    it('caps the listed new places and keeps the total', async () => {
+      const plan = await preview(
+        await upload(
+          'many.csv',
+          Array.from({ length: 60 }, (_, i) => row({ asset: `Plot ${i}` })),
+        ),
+      );
+      expect(plan.newPlaces.assets.total).toBe(60);
+      expect(plan.newPlaces.assets.places).toHaveLength(50);
     });
   });
 
@@ -483,20 +799,20 @@ describe('UnitsImportService', () => {
       expect(saveAssets).toHaveBeenCalledTimes(1);
       expect(saveAssets).toHaveBeenCalledWith([
         {
-          name: 'Malqa Residence',
-          localityId: 'new-locality:Al Malqa',
-          createdByCompanyId: 'company-uuid-1',
-        },
-        {
           name: 'New Tower',
           localityId: LOCALITY,
           createdByCompanyId: 'company-uuid-1',
         },
+        {
+          name: 'Malqa Residence',
+          localityId: 'new-locality:Al Malqa',
+          createdByCompanyId: 'company-uuid-1',
+        },
       ]);
-      expect(forget.mock.calls.map(([key]) => key)).toEqual([
+      expect(forget.mock.calls.flat()).toEqual([
         expect.stringContaining(CITY),
-        expect.stringContaining('new-locality:Al Malqa'),
         expect.stringContaining(LOCALITY),
+        expect.stringContaining('new-locality:Al Malqa'),
         'ref:company-places:company-uuid-1',
       ]);
       const saved = save.mock.calls[0][0] as Record<string, unknown>[];
@@ -569,6 +885,110 @@ describe('UnitsImportService', () => {
       ]);
     });
 
+    it('creates a missing city once per name and region, with its places, and clears the caches', async () => {
+      regions = ['punjab', 'punjab-in'];
+      cities = [];
+      saveLocalities.mockImplementation((entities: { cityId: string }[]) =>
+        Promise.resolve(
+          entities.map((entity) => ({
+            ...entity,
+            id: `locality:${entity.cityId}`,
+          })),
+        ),
+      );
+      const result = await commit(
+        await upload('cities.csv', [
+          row({ country: 'PK', region: 'Punjab', city: 'New  City' }),
+          row({
+            country: 'PK',
+            region: 'Punjab',
+            city: 'new city',
+            unitNumber: '2',
+          }),
+          row({ country: 'IN', region: 'Punjab', city: 'New City' }),
+        ]),
+      );
+      expect(result).toMatchObject({ added: 3, skipped: 0, failed: 0 });
+      expect(saveCities).toHaveBeenCalledTimes(1);
+      expect(saveCities).toHaveBeenCalledWith([
+        {
+          name: 'New City',
+          regionCode: 'punjab-in',
+          country: 'IN',
+          createdByCompanyId: 'company-uuid-1',
+        },
+        {
+          name: 'New City',
+          regionCode: 'punjab',
+          country: 'PK',
+          createdByCompanyId: 'company-uuid-1',
+        },
+      ]);
+      expect(
+        saveLocalities.mock.calls[0][0].map(
+          (l: { cityId: string }) => l.cityId,
+        ),
+      ).toEqual(['new-city:punjab-in', 'new-city:punjab']);
+      expect(saveAssets.mock.calls[0][0]).toHaveLength(2);
+      expect(forget.mock.calls.flat()).toEqual(
+        expect.arrayContaining([
+          'ref:cities:punjab',
+          'ref:cities:punjab-in',
+          'ref:company-places:company-uuid-1',
+        ]),
+      );
+      expect(log.mock.calls[0][0].regionCode).toBeNull();
+    });
+
+    it('logs the one region the added rows went to', async () => {
+      regions = ['makkah', 'punjab'];
+      await commit(
+        await upload('one-region.csv', [
+          row({ country: 'PK', region: 'Punjab' }),
+          row({ country: 'AE', region: 'Dubai' }),
+        ]),
+      );
+      expect(log.mock.calls[0][0].regionCode).toBe('punjab');
+    });
+
+    it('creates no city for failing or skipped rows', async () => {
+      units = [{ asset_id: ASSET, key: '1204' }];
+      const result = await commit(
+        await upload('no-city.csv', [
+          row({ city: 'Ghost One', subType: 'FLAT' }),
+          row({ city: 'Ghost Two', country: 'AE', region: 'Dubai' }),
+          row({}),
+        ]),
+      );
+      expect(result).toMatchObject({ added: 0, skipped: 1, failed: 2 });
+      expect(saveCities).toHaveBeenCalledWith([]);
+      expect(forget).not.toHaveBeenCalled();
+      expect(result.failedRows.map((r) => [r.column, r.reason])).toEqual([
+        ['Sub Type', expect.any(String)],
+        ['Region', 'This region is not active for your company.'],
+      ]);
+    });
+
+    it('fails the whole commit when a later insert fails, clearing and logging nothing', async () => {
+      save.mockRejectedValue(new Error('insert failed on purpose'));
+      await expect(
+        commit(await upload('failed.csv', [row({ city: 'Jeddah' })])),
+      ).rejects.toThrow('insert failed on purpose');
+      expect(forget).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    it('turns a city another company created meanwhile into a plain conflict', async () => {
+      saveCities.mockRejectedValue(
+        new QueryFailedError('INSERT', [], { code: '23505' } as never),
+      );
+      await expect(
+        commit(await upload('city-taken.csv', [row({ city: 'Jeddah' })])),
+      ).rejects.toMatchObject(new ConflictException(PLACE_TAKEN_MESSAGE));
+      expect(saveLocalities).not.toHaveBeenCalled();
+      expect(forget).not.toHaveBeenCalled();
+    });
+
     it('turns a unique violation on a catalogue insert into a plain conflict', async () => {
       saveLocalities.mockRejectedValue(
         new QueryFailedError('INSERT', [], { code: '23505' } as never),
@@ -581,6 +1001,46 @@ describe('UnitsImportService', () => {
       expect(log).not.toHaveBeenCalled();
     });
 
+    it('turns a deadlock with another commit into the same plain conflict', async () => {
+      saveCities.mockRejectedValue(
+        new QueryFailedError('INSERT', [], { code: '40P01' } as never),
+      );
+      await expect(
+        commit(await upload('deadlock.csv', [row({ city: 'Jeddah' })])),
+      ).rejects.toMatchObject(new ConflictException(PLACE_TAKEN_MESSAGE));
+      expect(forget).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    });
+
+    it('lets any other database error through', async () => {
+      const error = new QueryFailedError('INSERT', [], {
+        code: '23503',
+      } as never);
+      saveCities.mockRejectedValue(error);
+      await expect(
+        commit(await upload('other.csv', [row({ city: 'Jeddah' })])),
+      ).rejects.toBe(error);
+    });
+
+    it('inserts new places in the same order whatever the order of the rows', async () => {
+      const lines = ['Zeta', 'alpha', 'Mid'].map((city, index) =>
+        row({ city, unitNumber: String(index) }),
+      );
+      const names = () =>
+        saveCities.mock.calls.map(([entities]) =>
+          entities.map((city: { name: string }) => city.name),
+        );
+      await commit(await upload('order-a.csv', lines));
+      await commit(await upload('order-b.csv', [...lines].reverse()));
+      expect(names()).toEqual([
+        ['alpha', 'Mid', 'Zeta'],
+        ['alpha', 'Mid', 'Zeta'],
+      ]);
+      for (const places of [saveLocalities, saveAssets]) {
+        expect(places).toHaveBeenCalledTimes(2);
+      }
+    });
+
     it('refuses to commit a file with a file-level error', async () => {
       await expect(
         commit(await upload('bad.csv', ['Riyadh,x'], 'City,Tower')),
@@ -589,6 +1049,67 @@ describe('UnitsImportService', () => {
       expect(log).not.toHaveBeenCalled();
     });
   });
+
+  it.each(['csv', 'xlsx'] as const)(
+    're-uploads the downloaded failed rows as they are in %s',
+    async (format) => {
+      const transfer = new DataTransferService(
+        {
+          findOne: () => Promise.resolve({ subscriptionTier: 'ENTERPRISE' }),
+        } as never,
+        {},
+      );
+      const values = {
+        country: 'SA',
+        region: 'Makkah',
+        city: 'New, "City"',
+        locality: 'L',
+        asset: 'A',
+        unitNumber: '007',
+        subType: 'apartment',
+        amenities: 'gym;wifi',
+        ownerPhone: '+966501234567',
+      };
+      const download = await transfer.failedFile(
+        'units',
+        'company-uuid-1',
+        [
+          {
+            values,
+            reason: 'Fix this; then "retry", please.',
+            column: 'Region',
+          },
+        ],
+        format,
+      );
+      const path = join(dir, download.fileName);
+      await writeFile(path, download.buffer);
+      if (format === 'xlsx') {
+        (fileTypeFromFile as jest.Mock).mockResolvedValue({
+          mime: download.contentType,
+          ext: 'xlsx',
+        });
+      }
+      const plan = await service.preview(
+        {
+          path,
+          originalname: download.fileName,
+          mimetype: download.contentType,
+        } as Express.Multer.File,
+        USER,
+        'company-uuid-1',
+      );
+      expect(plan.fileErrors).toEqual([]);
+      expect(plan.rows).toEqual([
+        {
+          row: 2,
+          status: 'add',
+          reason: OWNER_NOT_FOUND_REASON,
+          values: expect.objectContaining(values),
+        },
+      ]);
+    },
+  );
 
   it('rejects a file whose bytes are not text or a workbook', async () => {
     (fileTypeFromFile as jest.Mock).mockResolvedValue({
