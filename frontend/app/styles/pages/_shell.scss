@@ -292,7 +292,8 @@ $shell-background-color: #154363;
 
   background: var(--wu-bg-base);
   border-start-start-radius: wu-radius(lg);
-  box-shadow: 0 0 50px 10px wu-scrim(35%);
+  // box-shadow: 0 0 50px 10px wu-scrim(35%);
+  box-shadow: 0 0 50px 10px wu-scrim(5%), 0 0 25px 0px wu-scrim(10%);
 
   @include media-down(md) {
     padding: wu-space(4);
