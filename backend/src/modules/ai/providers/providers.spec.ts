@@ -163,7 +163,7 @@ describe('AI provider adapters', () => {
       expect(sentBody().max_completion_tokens).toBe(2048);
     });
 
-    it('keeps the hosted classifier limits and drops its reasoning switches', async () => {
+    it('keeps the hosted classifier limits and lowers its reasoning effort', async () => {
       process.env.AI_CLASSIFIER_MAX_TOKENS = '96';
       const hosted = new HostedAiProvider(
         'company-1',
@@ -189,7 +189,7 @@ describe('AI provider adapters', () => {
       const body = sentBody();
       expect(body.max_tokens).toBe(96);
       expect(body.top_k).toBe(20);
-      expect(body).not.toHaveProperty('reasoning_effort');
+      expect(body.reasoning_effort).toBe('low');
       expect(hosted.byok).toBe(false);
     });
   });

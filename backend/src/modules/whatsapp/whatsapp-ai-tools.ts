@@ -1987,6 +1987,35 @@ function repeatedRejection(args: Record<string, unknown>): string {
   return `This is a repeated rejection. Copy this call, built from your arguments with the names corrected: search_properties ${JSON.stringify(call)}${left}`;
 }
 
+// Text arguments that are often a bare number ("unit": 2804, "building": 7).
+const NUMERIC_TEXT_ARGUMENTS = new Set(['unit', 'building']);
+
+// A finite number sent for one of those arguments is read as that text; the parsers only accept strings.
+export function coerceToolArguments(
+  name: string,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const tool = TOOL_DEFINITIONS.find((t) => t.function.name === name);
+  if (!tool) return args;
+  const properties = tool.function.parameters.properties as Record<
+    string,
+    ArgumentSchema
+  >;
+  const out: Record<string, unknown> = { ...args };
+  for (const [key, value] of Object.entries(args)) {
+    if (
+      NUMERIC_TEXT_ARGUMENTS.has(key) &&
+      Object.prototype.propertyIsEnumerable.call(properties, key) &&
+      (properties[key].type ?? 'string') === 'string' &&
+      typeof value === 'number' &&
+      Number.isFinite(value)
+    ) {
+      out[key] = String(value);
+    }
+  }
+  return out;
+}
+
 // Names and types come from the tool's own JSON schema; values the parsers would drop are reported, never echoed.
 export function toolArgumentProblems(
   name: string,

@@ -40,25 +40,25 @@ export class HostedAiProvider extends OpenAiFormatProvider {
     return isHostedConfigured(this.config);
   }
 
-  // A label or a summary needs few tokens and no reasoning: reasoning switches from AI_EXTRA_BODY are turned off for these calls.
+  // A label or a summary needs few visible tokens, but a reasoning model thinks first: the caps leave room for that and a configured effort drops to low.
   protected buildBody(request: CompletionRequest): Record<string, unknown> {
     const body = buildCompletionBody(this.config, request);
     if (request.purpose === 'classifier') {
       body[this.config.maxTokensField] = envInt(
         'AI_CLASSIFIER_MAX_TOKENS',
-        96,
+        512,
         1,
       );
     } else if (request.purpose === 'summary') {
       body[this.config.maxTokensField] = envInt(
         'AI_SUMMARY_MAX_TOKENS',
-        300,
+        600,
         1,
       );
     } else {
       return body;
     }
-    delete body['reasoning_effort'];
+    if ('reasoning_effort' in body) body['reasoning_effort'] = 'low';
     delete body['thinking'];
     const kwargs = body['chat_template_kwargs'];
     if (kwargs && typeof kwargs === 'object' && !Array.isArray(kwargs)) {

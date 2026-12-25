@@ -15,6 +15,7 @@ import {
   parseCurrency,
   parseSearchArgs,
   TOOL_DEFINITIONS,
+  coerceToolArguments,
   toolArgumentProblems,
   correctedSearchCall,
   listingCard,
@@ -794,6 +795,43 @@ describe('tool argument schema', () => {
     for (const t of TOOL_DEFINITIONS) {
       expect(t.function.parameters.additionalProperties).toBe(false);
     }
+  });
+});
+
+describe('coerceToolArguments', () => {
+  it('turns a number sent for unit or building into that text and leaves the rest alone', () => {
+    expect(
+      coerceToolArguments('search_properties', {
+        unit: 2804,
+        bedrooms: 2,
+        maxPrice: 90000,
+        budgetCurrency: 80000,
+        place: ['JVC'],
+        sort: 'price_low',
+      }),
+    ).toEqual({
+      unit: '2804',
+      bedrooms: 2,
+      maxPrice: 90000,
+      budgetCurrency: 80000,
+      place: ['JVC'],
+      sort: 'price_low',
+    });
+    expect(
+      coerceToolArguments('escalate_to_staff', {
+        reason: 'request',
+        message: 5,
+      }),
+    ).toEqual({ reason: 'request', message: 5 });
+    expect(
+      coerceToolArguments('send_property_photos', { unit: 402, building: 7 }),
+    ).toEqual({ unit: '402', building: '7' });
+    expect(coerceToolArguments('search_properties', { unit: NaN })).toEqual({
+      unit: NaN,
+    });
+    expect(coerceToolArguments('unknown_tool', { unit: 1 })).toEqual({
+      unit: 1,
+    });
   });
 });
 

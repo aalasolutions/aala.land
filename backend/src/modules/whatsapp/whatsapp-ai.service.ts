@@ -68,6 +68,7 @@ import {
   PHOTOS_PARTIAL_RESULT,
   renderCards,
   CARD_TYPE_WORDS,
+  coerceToolArguments,
   toolArgumentProblems,
 } from './whatsapp-ai-tools';
 import {
@@ -2650,6 +2651,9 @@ export class WhatsappAiService implements OnModuleInit {
           .map((m) => m.content ?? ''),
         notes: this.companyNotes(systemPrompt, contextBlock),
         escalated: false,
+        customerTexts: history
+          .filter((m) => m.role === 'user')
+          .map((m) => m.content ?? ''),
       };
       let settled: TurnRead | null = null;
       const asked: { reason: HandoffReason | null; message?: string } = {
@@ -3730,7 +3734,9 @@ export class WhatsappAiService implements OnModuleInit {
   ): Promise<string> {
     const startedAt = Date.now();
     let result: string;
-    const given = call.args;
+    const given = call.args
+      ? coerceToolArguments(call.name, call.args)
+      : call.args;
     let args = given;
     const problems = given
       ? toolArgumentProblems(
