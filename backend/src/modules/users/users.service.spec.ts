@@ -90,6 +90,7 @@ const withoutCredentials = (user: object) => ({
   password: undefined,
   resetPasswordToken: undefined,
   resetPasswordExpires: undefined,
+  passwordChangedAt: undefined,
 });
 
 describe('UsersService', () => {
@@ -123,6 +124,7 @@ describe('UsersService', () => {
     isActive: true,
     deletedAt: null,
     mustChangePassword: false,
+    passwordChangedAt: null,
     resetPasswordToken: null,
     resetPasswordExpires: null,
     emailPreferences: {
@@ -661,9 +663,66 @@ describe('UsersService', () => {
       );
 
       expect(bcrypt.hash).toHaveBeenCalledWith('new-password', 12);
+      expect(repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ passwordChangedAt: expect.any(Date) }),
+      );
       expect(refreshTokenRepoMock.delete).toHaveBeenCalledWith({
         userId: 'user-uuid-1',
       });
+      expect(whatsappGatewayMock.disconnectUser).toHaveBeenCalledWith(
+        'user-uuid-1',
+      );
+    });
+
+    it('refuses a self password change, which needs the current password', async () => {
+      repo.findOne.mockResolvedValue(mockUser);
+
+      await expect(
+        service.update(
+          'user-uuid-1',
+          companyId,
+          { password: 'new-password' } as any,
+          Role.COMPANY_ADMIN,
+          'user-uuid-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['its own id in another letter case', 'USER-UUID-1', 'new-password'],
+      ['a null password', 'user-uuid-1', null],
+    ])(
+      'refuses a self password change through %s',
+      async (_l, id, password) => {
+        repo.findOne.mockResolvedValue({ ...mockUser });
+
+        await expect(
+          service.update(
+            id,
+            undefined,
+            { password } as any,
+            Role.SUPER_ADMIN,
+            'user-uuid-1',
+          ),
+        ).rejects.toThrow(BadRequestException);
+        expect(repo.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('refuses to blank another user password', async () => {
+      repo.findOne.mockResolvedValue({ ...mockUser });
+
+      await expect(
+        service.update(
+          'user-uuid-1',
+          companyId,
+          { password: null } as any,
+          Role.COMPANY_ADMIN,
+          'ca-uuid',
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(repo.save).not.toHaveBeenCalled();
     });
 
     it('keeps refresh tokens when the password is unchanged', async () => {
@@ -2236,15 +2295,22 @@ describe('UsersService', () => {
   });
 
   describe('updatePassword', () => {
-    it('stores the new hash and revokes every refresh token of the user', async () => {
+    it('stores the new hash and change time, then ends every session of the user', async () => {
       await service.updatePassword('user-uuid-1', 'new-hash');
 
       expect(repo.update).toHaveBeenCalledWith('user-uuid-1', {
         password: 'new-hash',
+        passwordChangedAt: expect.any(Date),
       });
       expect(refreshTokenRepoMock.delete).toHaveBeenCalledWith({
         userId: 'user-uuid-1',
       });
+      expect(whatsappGatewayMock.disconnectUser).toHaveBeenCalledWith(
+        'user-uuid-1',
+      );
+      expect(notificationsGatewayMock.disconnectUser).toHaveBeenCalledWith(
+        'user-uuid-1',
+      );
     });
   });
 });

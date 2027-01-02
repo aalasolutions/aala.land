@@ -371,6 +371,89 @@ module('Unit | Service | auth | token renewal', function (hooks) {
     assert.deepEqual(this.calls, ['socket:resume', 'whatsapp:resume']);
   });
 
+  test('changePassword stores the new pair and resumes both sockets', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const newAccess = fakeJwt(nowSeconds() + 3600);
+    let request = null;
+    globalThis.fetch = (url, options) => {
+      request = { url, options };
+      return Promise.resolve(
+        jsonResponse(200, {
+          data: { accessToken: newAccess, refreshToken: 'refresh-2' },
+        }),
+      );
+    };
+
+    await service.changePassword({
+      currentPassword: 'old-pass',
+      newPassword: 'new-pass-1',
+    });
+
+    assert.true(request.url.endsWith('/auth/change-password'));
+    assert.deepEqual(JSON.parse(request.options.body), {
+      currentPassword: 'old-pass',
+      newPassword: 'new-pass-1',
+    });
+    assert.strictEqual(service.token, newAccess);
+    assert.strictEqual(service.refreshToken, 'refresh-2');
+    assert.deepEqual(this.calls, ['socket:resume', 'whatsapp:resume']);
+  });
+
+  test('a refused changePassword throws and keeps the session', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    globalThis.fetch = () =>
+      Promise.resolve(
+        jsonResponse(400, { message: 'Current password is incorrect' }),
+      );
+
+    await assert.rejects(
+      service.changePassword({ currentPassword: 'x', newPassword: 'y' }),
+      /Current password is incorrect/,
+    );
+    assert.true(service.isAuthenticated);
+    assert.strictEqual(service.refreshToken, 'refresh-1');
+  });
+
+  test('a renewal started during changePassword waits and uses the new refresh token', async function (assert) {
+    const service = this.owner.lookup('service:auth');
+    const sent = [];
+    let finishChange;
+    globalThis.fetch = (url, options) => {
+      if (url.endsWith('/auth/change-password')) {
+        return new Promise((resolve) => (finishChange = resolve));
+      }
+      sent.push(JSON.parse(options.body).refreshToken);
+      return Promise.resolve(
+        jsonResponse(200, {
+          data: {
+            accessToken: fakeJwt(nowSeconds() + 7200),
+            refreshToken: 'refresh-3',
+          },
+        }),
+      );
+    };
+
+    const change = service.changePassword({
+      currentPassword: 'old-pass',
+      newPassword: 'new-pass-1',
+    });
+    const renewal = service.refresh();
+    while (!finishChange) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(sent, [], 'the renewal waits for the lock');
+    finishChange(
+      jsonResponse(200, {
+        data: {
+          accessToken: fakeJwt(nowSeconds() + 3600),
+          refreshToken: 'refresh-2',
+        },
+      }),
+    );
+    await change;
+
+    assert.strictEqual(await renewal, RENEWAL.RENEWED);
+    assert.deepEqual(sent, ['refresh-2']);
+  });
+
   test('concurrent refresh calls share one request', async function (assert) {
     const service = this.owner.lookup('service:auth');
     let requests = 0;

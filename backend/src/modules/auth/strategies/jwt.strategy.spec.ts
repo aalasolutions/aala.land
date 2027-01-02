@@ -59,4 +59,33 @@ describe('JwtStrategy', () => {
     );
     expect(usersRepository.findOne).not.toHaveBeenCalled();
   });
+
+  describe('after a password change', () => {
+    const changedAt = new Date(1700000000 * 1000 + 500);
+
+    beforeEach(() => {
+      usersRepository.findOne.mockResolvedValue({
+        id: 'user-1',
+        role: 'agent',
+        companyId: 'co-1',
+        isActive: true,
+        passwordChangedAt: changedAt,
+      });
+    });
+
+    it.each([
+      ['issued before it', 1699999999],
+      ['without an issue time', undefined],
+    ])('rejects a token %s', async (_label, iat) => {
+      await expect(
+        strategy.validate({ ...claims, typ: 'access', iat }),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('accepts the token issued in the same second, right after it', async () => {
+      await expect(
+        strategy.validate({ ...claims, typ: 'access', iat: 1700000000 }),
+      ).resolves.toMatchObject({ userId: 'user-1' });
+    });
+  });
 });

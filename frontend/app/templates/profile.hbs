@@ -37,13 +37,35 @@
           />
         </Woven::Field>
 
-        <Woven::Field @label="New Password">
+        <Woven::Field
+          @label="Current Password"
+          @hint={{this.fieldErrors.formCurrentPassword}}
+          @status={{if this.fieldErrors.formCurrentPassword "error"}}
+        >
+          <Woven::Input
+            id="profile-current-password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="Needed only to set a new password"
+            @value={{this.formCurrentPassword}}
+            @onInput={{fn this.setFieldValue "formCurrentPassword"}}
+            data-test-profile-current-password
+          />
+        </Woven::Field>
+
+        <Woven::Field
+          @label="New Password"
+          @hint={{this.fieldErrors.formPassword}}
+          @status={{if this.fieldErrors.formPassword "error"}}
+        >
           <Woven::Input
             id="profile-password"
             type="password"
+            autocomplete="new-password"
             placeholder="Leave blank to keep current"
             @value={{this.formPassword}}
             @onInput={{fn this.setFieldValue "formPassword"}}
+            data-test-profile-new-password
           />
         </Woven::Field>
 

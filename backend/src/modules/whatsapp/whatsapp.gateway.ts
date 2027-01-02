@@ -13,7 +13,10 @@ import { Namespace, Server, Socket } from 'socket.io';
 import { Logger, UseFilters, ValidationPipe } from '@nestjs/common';
 import { WsAckExceptionFilter } from '@shared/filters/ws-ack-exception.filter';
 import { JwtService } from '@nestjs/jwt';
-import { verifyAccessToken } from '@modules/auth/token-type';
+import {
+  predatesPasswordChange,
+  verifyAccessToken,
+} from '@modules/auth/token-type';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { errorMessage } from '@shared/utils/error.util';
@@ -83,13 +86,21 @@ export class WhatsappGateway
       const payload = await verifyAccessToken<{
         sub: string;
         exp?: number;
+        iat?: number;
       }>(this.jwtService, token);
 
       const user = await this.usersRepo.findOne({
         where: { id: payload.sub },
-        select: { id: true, isActive: true, companyId: true },
+        select: {
+          id: true,
+          isActive: true,
+          companyId: true,
+          passwordChangedAt: true,
+        },
       });
       if (!user?.isActive) throw new Error('User inactive or not found');
+      if (predatesPasswordChange(payload.iat, user.passwordChangedAt))
+        throw new Error('Password changed, sign in again');
       if (!user.companyId)
         throw new Error('No company associated with this user');
 
@@ -103,6 +114,7 @@ export class WhatsappGateway
         userId: payload.sub,
         companyId: user.companyId,
         tokenExp: payload.exp,
+        tokenIat: payload.iat,
       };
       await socket.join('user:' + payload.sub);
       this.logger.debug(

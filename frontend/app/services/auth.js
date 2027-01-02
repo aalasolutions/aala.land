@@ -193,6 +193,40 @@ export default class AuthService extends Service {
     return data;
   }
 
+  // Holds the refresh lock: the change revokes the old pair, so a parallel renewal must wait for the new one.
+  async changePassword(payload) {
+    const send = () =>
+      fetch(`${this.apiBase}/auth/change-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+    return this._withRefreshLock(async () => {
+      let response = await send();
+      if (
+        response.status === 401 &&
+        (await this._requestTokens()) === RENEWAL.RENEWED
+      ) {
+        response = await send();
+      }
+      if (!response.ok) {
+        throw new Error(
+          await parseErrorResponse(response, 'Unable to change password'),
+        );
+      }
+
+      const { data } = await response.json();
+      // A logout during the request must not be undone.
+      if (!this.isAuthenticated) return;
+      this.session.updateTokens(data);
+      this._resumeAfterRenewal();
+    });
+  }
+
   async postAuthJson(path, body, fallbackMessage) {
     const response = await fetch(`${this.apiBase}${path}`, {
       method: 'POST',

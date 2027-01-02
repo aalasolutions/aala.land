@@ -115,6 +115,15 @@ export class User {
   @Column({ name: 'must_change_password', type: 'boolean', default: false })
   mustChangePassword: boolean;
 
+  // Access tokens issued before this moment are rejected.
+  @Column({
+    name: 'password_changed_at',
+    type: 'timestamptz',
+    nullable: true,
+    select: false,
+  })
+  passwordChangedAt: Date | null;
+
   @Column({
     name: 'email_preferences',
     type: 'jsonb',

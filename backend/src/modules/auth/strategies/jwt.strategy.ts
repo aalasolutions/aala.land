@@ -7,7 +7,7 @@ import { Repository } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
 import { Company } from '../../companies/entities/company.entity';
 import { Role } from '../../../shared/enums/roles.enum';
-import { TOKEN_TYPE, isTokenType } from '../token-type';
+import { TOKEN_TYPE, isTokenType, predatesPasswordChange } from '../token-type';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -32,6 +32,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     role: string;
     impersonatedBy?: string;
     typ?: string;
+    iat?: number;
   }) {
     if (!isTokenType(payload, TOKEN_TYPE.ACCESS)) {
       throw new UnauthorizedException('Access token required');
@@ -46,11 +47,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         companyId: true,
         isActive: true,
         regionCodes: true,
+        passwordChangedAt: true,
       },
     });
 
     if (!user || !user.isActive) {
       throw new UnauthorizedException('User no longer exists or is inactive');
+    }
+
+    if (predatesPasswordChange(payload.iat, user.passwordChangedAt)) {
+      throw new UnauthorizedException('Password changed, sign in again');
     }
 
     if (user.role !== Role.SUPER_ADMIN) {

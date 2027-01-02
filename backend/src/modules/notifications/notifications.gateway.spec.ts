@@ -25,6 +25,7 @@ describe('NotificationsGateway', () => {
         sub: 'user-1',
         companyId: 'co-1',
         exp: 1900000000,
+        iat: 1700000000,
         typ: 'access',
       }),
     };
@@ -79,6 +80,7 @@ describe('NotificationsGateway', () => {
       userId: 'user-1',
       companyId: 'co-1',
       tokenExp: 1900000000,
+      tokenIat: 1700000000,
     });
     expect(socket.join).toHaveBeenCalledWith('user_user-1');
     expect(socket.join).toHaveBeenCalledWith('company_co-1');
@@ -114,6 +116,16 @@ describe('NotificationsGateway', () => {
         }),
     ],
     ['inactive user', () => usersRepository.findOne.mockResolvedValue(null)],
+    [
+      'token issued before the last password change',
+      () =>
+        usersRepository.findOne.mockResolvedValue({
+          id: 'user-1',
+          companyId: 'co-1',
+          isActive: true,
+          passwordChangedAt: new Date(1700000001 * 1000),
+        }),
+    ],
   ])(
     'middleware rejects with a generic error on %s',
     async (_label, arrange) => {

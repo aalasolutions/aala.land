@@ -50,6 +50,7 @@ const ACTION_OVERRIDES: Record<string, AuditAction> = {
   'read-all': AuditAction.BULK_UPDATE,
   'forgot-password': AuditAction.UPDATE,
   'reset-password': AuditAction.UPDATE,
+  'change-password': AuditAction.UPDATE,
   send: AuditAction.CREATE,
   deactivate: AuditAction.UPDATE,
   reactivate: AuditAction.UPDATE,

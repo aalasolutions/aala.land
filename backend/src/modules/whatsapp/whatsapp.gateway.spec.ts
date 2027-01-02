@@ -36,7 +36,12 @@ describe('WhatsappGateway', () => {
     jwtService = {
       verifyAsync: jest
         .fn()
-        .mockResolvedValue({ sub: 'user-1', exp: 1900000000, typ: 'access' }),
+        .mockResolvedValue({
+          sub: 'user-1',
+          exp: 1900000000,
+          iat: 1700000000,
+          typ: 'access',
+        }),
     };
     usersRepo = {
       findOne: jest
@@ -98,6 +103,7 @@ describe('WhatsappGateway', () => {
       userId: 'user-1',
       companyId: 'co-1',
       tokenExp: 1900000000,
+      tokenIat: 1700000000,
     });
     expect(socket.emit).not.toHaveBeenCalled();
     expect(socket.disconnect).not.toHaveBeenCalled();
@@ -125,6 +131,16 @@ describe('WhatsappGateway', () => {
     [
       'token without a type marker',
       () => jwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' }),
+    ],
+    [
+      'token issued before the last password change',
+      () =>
+        usersRepo.findOne.mockResolvedValue({
+          id: 'user-1',
+          isActive: true,
+          companyId: 'co-1',
+          passwordChangedAt: new Date(1700000001 * 1000),
+        }),
     ],
     [
       'inactive user',

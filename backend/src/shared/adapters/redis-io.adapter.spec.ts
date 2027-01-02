@@ -120,7 +120,7 @@ describe('RedisIoAdapter', () => {
     }
 
     it('restores the session for an active user and company with a future exp', async () => {
-      const saved = session({ userId: 'u1', companyId: 'c1', tokenExp: futureExp() });
+      const saved = session({ userId: 'u1', companyId: 'c1', tokenExp: futureExp(), tokenIat: 1700000000 });
       const { wrapped, inner } = restoreWith(saved);
 
       await expect(wrapped.restoreSession('p1', '1-0')).resolves.toBe(saved);
@@ -133,6 +133,10 @@ describe('RedisIoAdapter', () => {
       });
       expect(qb.andWhere).toHaveBeenCalledWith('u.isActive = true');
       expect(qb.andWhere).toHaveBeenCalledWith('c.isActive = true');
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('u.passwordChangedAt'),
+        { validBefore: 1700000001 },
+      );
       expect(qb.getCount).toHaveBeenCalledTimes(1);
     });
 
@@ -154,7 +158,7 @@ describe('RedisIoAdapter', () => {
     it('refuses when the user or company is no longer active', async () => {
       qb.getCount.mockResolvedValue(0);
       const { wrapped } = restoreWith(
-        session({ userId: 'u1', companyId: 'c1', tokenExp: futureExp() }),
+        session({ userId: 'u1', companyId: 'c1', tokenExp: futureExp(), tokenIat: 1700000000 }),
       );
 
       await expect(wrapped.restoreSession('p1', '1-0')).rejects.toThrow(
@@ -168,6 +172,10 @@ describe('RedisIoAdapter', () => {
       ['missing userId', { companyId: 'c1', tokenExp: 9999999999 }],
       ['missing companyId', { userId: 'u1', tokenExp: 9999999999 }],
       ['missing tokenExp', { userId: 'u1', companyId: 'c1' }],
+      [
+        'missing tokenIat',
+        { userId: 'u1', companyId: 'c1', tokenExp: 9999999999 },
+      ],
     ])('refuses a session with %s', async (_label, data) => {
       const { wrapped } = restoreWith(session(data));
 
@@ -180,7 +188,7 @@ describe('RedisIoAdapter', () => {
     it('fails closed and warns without identity when the lookup errors', async () => {
       qb.getCount.mockRejectedValue(new Error('connection terminated'));
       const { wrapped } = restoreWith(
-        session({ userId: 'u1', companyId: 'c1', tokenExp: futureExp() }),
+        session({ userId: 'u1', companyId: 'c1', tokenExp: futureExp(), tokenIat: 1700000000 }),
       );
 
       await expect(wrapped.restoreSession('p1', '1-0')).rejects.toThrow(

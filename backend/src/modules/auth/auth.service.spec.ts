@@ -58,11 +58,13 @@ describe('AuthService', () => {
           provide: UsersService,
           useValue: {
             findByEmail: jest.fn(),
+            findByIdForAuth: jest.fn(),
             findByResetToken: jest.fn(),
             updateResetToken: jest.fn(),
             updatePassword: jest.fn(),
             findOne: jest.fn(),
             findByIdWithCompany: jest.fn(),
+            findPasswordChangedAt: jest.fn().mockResolvedValue(null),
           },
         },
         {
@@ -364,6 +366,23 @@ describe('AuthService', () => {
       );
     });
 
+    it('rejects a refresh token issued before the last password change', async () => {
+      refreshTokens.insert.mockClear();
+      jwtService.verifyAsync.mockResolvedValue({
+        ...refreshClaims,
+        iat: 1700000000,
+      });
+      usersService.findByIdWithCompany.mockResolvedValue(activeUser as any);
+      usersService.findPasswordChangedAt.mockResolvedValue(
+        new Date(1700000001 * 1000),
+      );
+
+      await expect(service.refresh('old-refresh')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(refreshTokens.insert).not.toHaveBeenCalled();
+    });
+
     it('rotates: revokes the used token and returns a new access token and a new 7-day refresh token', async () => {
       jwtService.verifyAsync.mockResolvedValue(refreshClaims);
       usersService.findByIdWithCompany.mockResolvedValue(activeUser as any);
@@ -535,6 +554,75 @@ describe('AuthService', () => {
       // Should be roughly 1 hour (3600000ms), allow 5 second tolerance
       expect(diffMs).toBeGreaterThan(3595000);
       expect(diffMs).toBeLessThanOrEqual(3600000);
+    });
+  });
+
+  describe('changePassword', () => {
+    beforeEach(() => {
+      usersService.updatePassword.mockClear();
+      usersService.findByIdForAuth.mockResolvedValue(mockUser as any);
+      (bcrypt.hash as jest.Mock).mockResolvedValue('new-hashed-password');
+    });
+
+    it('stores the new password before issuing a new token pair', async () => {
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+      const result = await service.changePassword(
+        'user-uuid-1',
+        'current-password',
+        'NewPass123!',
+      );
+
+      expect(bcrypt.compare).toHaveBeenCalledWith(
+        'current-password',
+        'hashed-password',
+      );
+      expect(usersService.updatePassword).toHaveBeenCalledWith(
+        'user-uuid-1',
+        'new-hashed-password',
+      );
+      // Issued first, the new refresh token would be revoked with the old ones.
+      expect(
+        usersService.updatePassword.mock.invocationCallOrder[0],
+      ).toBeLessThan(refreshTokens.insert.mock.invocationCallOrder[0]);
+      expect(result).toEqual({
+        accessToken: 'mock-jwt-token',
+        refreshToken: 'mock-jwt-token',
+      });
+    });
+
+    it('rejects a wrong current password with a 400 and changes nothing', async () => {
+      (bcrypt.compare as jest.Mock).mockResolvedValue(false);
+
+      await expect(
+        service.changePassword('user-uuid-1', 'wrong', 'NewPass123!'),
+      ).rejects.toThrow(BadRequestException);
+      expect(usersService.updatePassword).not.toHaveBeenCalled();
+      expect(refreshTokens.insert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a deactivated user', { ...mockUser, isActive: false }],
+      ['a missing user', null],
+    ])('rejects %s and changes nothing', async (_label, user) => {
+      usersService.findByIdForAuth.mockResolvedValue(user as any);
+
+      await expect(
+        service.changePassword('user-uuid-1', 'current', 'NewPass123!'),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(usersService.updatePassword).not.toHaveBeenCalled();
+    });
+
+    it('rejects an account without a password', async () => {
+      usersService.findByIdForAuth.mockResolvedValue({
+        ...mockUser,
+        password: null,
+      } as any);
+
+      await expect(
+        service.changePassword('user-uuid-1', 'anything', 'NewPass123!'),
+      ).rejects.toThrow(BadRequestException);
+      expect(usersService.updatePassword).not.toHaveBeenCalled();
     });
   });
 

@@ -33,6 +33,7 @@ import {
   REFRESH_TOKEN_EXPIRES_IN,
   TOKEN_TYPE,
   isTokenType,
+  predatesPasswordChange,
 } from './token-type';
 import { RefreshToken } from './entities/refresh-token.entity';
 
@@ -111,6 +112,7 @@ interface JwtPayload {
 interface RefreshClaims {
   sub: string;
   jti?: string;
+  iat?: number;
 }
 
 interface TokenPair {
@@ -260,6 +262,12 @@ export class AuthService {
         throw new UnauthorizedException('User or company is inactive');
       }
 
+      // A rotation in flight during a password change can insert a row the revocation missed.
+      const changedAt = await this.usersService.findPasswordChangedAt(user.id);
+      if (predatesPasswordChange(claims.iat, changedAt)) {
+        throw new UnauthorizedException('Password changed, sign in again');
+      }
+
       return this.issueTokens(
         {
           email: user.email,
@@ -393,6 +401,40 @@ export class AuthService {
     return {
       message: 'If the email exists, a password reset link has been sent.',
     };
+  }
+
+  // Ends every session of the user, then issues a pair so the calling browser stays signed in.
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<TokenPair> {
+    const user = await this.usersService.findByIdForAuth(userId);
+    if (!user?.isActive) {
+      throw new UnauthorizedException('User no longer exists or is inactive');
+    }
+    if (!user.password) {
+      throw new BadRequestException(
+        'This account has no password yet. Log out and use Forgot Password to set one.',
+      );
+    }
+    // 400, not 401: the client treats a 401 as an expired session.
+    if (!(await bcrypt.compare(currentPassword, user.password))) {
+      throw new BadRequestException('Current password is incorrect');
+    }
+
+    // If issuing tokens fails after this, the caller signs in with the new password.
+    await this.usersService.updatePassword(
+      user.id,
+      await bcrypt.hash(newPassword, 12),
+    );
+
+    return this.issueTokens({
+      email: user.email,
+      sub: user.id,
+      companyId: user.companyId,
+      role: user.role,
+    });
   }
 
   async resetPassword(

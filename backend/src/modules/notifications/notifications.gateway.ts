@@ -7,7 +7,10 @@ import {
 import { Server, Socket } from 'socket.io';
 import { Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { verifyAccessToken } from '@modules/auth/token-type';
+import {
+  predatesPasswordChange,
+  verifyAccessToken,
+} from '@modules/auth/token-type';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { errorMessage } from '@shared/utils/error.util';
@@ -50,6 +53,7 @@ export class NotificationsGateway
         sub: string;
         companyId: string;
         exp?: number;
+        iat?: number;
       }>(this.jwtService, token);
       const user = await this.usersRepository.findOne({
         where: {
@@ -61,6 +65,7 @@ export class NotificationsGateway
           id: true,
           companyId: true,
           isActive: true,
+          passwordChangedAt: true,
         },
       });
 
@@ -68,10 +73,15 @@ export class NotificationsGateway
         throw new UnauthorizedException('User no longer exists or is inactive');
       }
 
+      if (predatesPasswordChange(payload.iat, user.passwordChangedAt)) {
+        throw new UnauthorizedException('Password changed, sign in again');
+      }
+
       client.data = {
         userId: user.id,
         companyId: user.companyId,
         tokenExp: payload.exp,
+        tokenIat: payload.iat,
       };
       await client.join(`user_${user.id}`);
       await client.join(`company_${user.companyId}`);

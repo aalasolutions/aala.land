@@ -62,10 +62,11 @@ export class RedisIoAdapter extends IoAdapter {
   }
 
   private async isRestorable(data: unknown): Promise<boolean> {
-    const { userId, companyId, tokenExp } = (data ?? {}) as {
+    const { userId, companyId, tokenExp, tokenIat } = (data ?? {}) as {
       userId?: unknown;
       companyId?: unknown;
       tokenExp?: unknown;
+      tokenIat?: unknown;
     };
     if (typeof userId !== 'string' || typeof companyId !== 'string') {
       return false;
@@ -73,6 +74,7 @@ export class RedisIoAdapter extends IoAdapter {
     if (typeof tokenExp !== 'number' || tokenExp * 1000 <= Date.now()) {
       return false;
     }
+    if (typeof tokenIat !== 'number') return false;
     try {
       const count = await this.app
         .get(DataSource)
@@ -82,6 +84,11 @@ export class RedisIoAdapter extends IoAdapter {
         .where('u.id = :userId', { userId })
         .andWhere('u.companyId = :companyId', { companyId })
         .andWhere('u.isActive = true')
+        // Same whole-second rule as predatesPasswordChange.
+        .andWhere(
+          '(u.passwordChangedAt IS NULL OR u.passwordChangedAt < to_timestamp(:validBefore))',
+          { validBefore: tokenIat + 1 },
+        )
         .andWhere('c.isActive = true')
         .getCount();
       return count === 1;

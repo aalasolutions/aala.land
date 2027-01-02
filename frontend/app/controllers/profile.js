@@ -10,6 +10,7 @@ export default class ProfileController extends Controller {
   @service googleAuth;
 
   @tracked formName = '';
+  @tracked formCurrentPassword = '';
   @tracked formPassword = '';
   @tracked isSaving = false;
   @tracked isLinkingGoogle = false;
@@ -42,32 +43,44 @@ export default class ProfileController extends Controller {
     event.preventDefault();
     if (this.isSaving) return;
     const name = this.formName || this.user.name;
-    if (!name?.trim()) {
-      this.fieldErrors = { formName: 'Enter a name' };
-      return;
+    const errors = {};
+    if (!name?.trim()) errors.formName = 'Enter a name';
+    if (this.formPassword) {
+      if (this.formPassword.length < 8) {
+        errors.formPassword = 'Use at least 8 characters';
+      }
+      if (!this.formCurrentPassword) {
+        errors.formCurrentPassword = 'Enter your current password';
+      }
     }
-    this.fieldErrors = {};
+    this.fieldErrors = errors;
+    if (Object.keys(errors).length > 0) return;
     this.isSaving = true;
     this.errorMsg = '';
+    let passwordChanged = false;
 
     try {
-      const body = {
-        name,
-      };
-
       if (this.formPassword) {
-        body.password = this.formPassword;
+        await this.auth.changePassword({
+          currentPassword: this.formCurrentPassword,
+          newPassword: this.formPassword,
+        });
+        passwordChanged = true;
+        this.formCurrentPassword = '';
+        this.formPassword = '';
       }
 
       await this.auth.fetchJson('/users/me', {
         method: 'PATCH',
-        body: JSON.stringify(body),
+        body: JSON.stringify({ name }),
       });
 
       this.notifications.success('Profile updated');
       this.router.refresh('profile');
     } catch (e) {
-      this.errorMsg = e.message;
+      this.errorMsg = passwordChanged
+        ? `Password changed, but the name was not saved: ${e.message}`
+        : e.message;
     } finally {
       this.isSaving = false;
     }

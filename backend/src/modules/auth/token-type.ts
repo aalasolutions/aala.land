@@ -15,6 +15,17 @@ export function isTokenType(payload: unknown, type: TokenType): boolean {
   return (payload as { typ?: unknown } | null)?.typ === type;
 }
 
+// iat has whole-second precision, so the change time is floored to match.
+export function predatesPasswordChange(
+  iat: number | undefined,
+  passwordChangedAt: Date | null | undefined,
+): boolean {
+  if (!passwordChangedAt) return false;
+  return (
+    iat === undefined || iat < Math.floor(passwordChangedAt.getTime() / 1000)
+  );
+}
+
 // Socket handshakes verify here so only access tokens open a socket.
 export async function verifyAccessToken<T extends object>(
   jwtService: JwtService,

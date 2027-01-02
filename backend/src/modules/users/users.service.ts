@@ -60,6 +60,7 @@ function withoutCredentials(user: User): User {
     password: undefined,
     resetPasswordToken: undefined,
     resetPasswordExpires: undefined,
+    passwordChangedAt: undefined,
   } as unknown as User;
 }
 
@@ -237,6 +238,14 @@ export class UsersService {
     return user;
   }
 
+  async findPasswordChangedAt(id: string): Promise<Date | null> {
+    const user = await this.userRepository.findOne({
+      where: { id, deletedAt: IsNull() },
+      select: { id: true, passwordChangedAt: true },
+    });
+    return user?.passwordChangedAt ?? null;
+  }
+
   async findByIdWithCompany(id: string): Promise<User | null> {
     return this.userRepository.findOne({
       where: { id, deletedAt: IsNull() },
@@ -349,7 +358,8 @@ export class UsersService {
     }
 
     const targetLevel = getRoleLevel(user.role as Role);
-    const isSelfUpdate = targetUserId === requesterId;
+    // The stored id: a path id may differ in letter case.
+    const isSelfUpdate = user.id === requesterId;
 
     if (
       !isSelfUpdate &&
@@ -380,15 +390,24 @@ export class UsersService {
       }
     }
 
-    const passwordChanged = !!updates.password;
-    if (updates.password) {
+    const passwordChanged = updates.password !== undefined;
+    if (updates.password !== undefined) {
+      if (isSelfUpdate) {
+        throw new BadRequestException(
+          'Use the change password form to change your own password',
+        );
+      }
+      if (!updates.password) {
+        throw new BadRequestException('Password cannot be empty');
+      }
       updates.password = await bcrypt.hash(updates.password, 12);
+      updates.passwordChangedAt = new Date();
     }
 
     Object.assign(user, updates);
 
     const saved = await this.userRepository.save(user);
-    if (passwordChanged) await this.revokeRefreshTokens(user.id);
+    if (passwordChanged) await this.endSessions(user.id);
     return withoutCredentials(saved);
   }
 
@@ -616,7 +635,7 @@ export class UsersService {
         gateway.disconnectUser(userId);
       } catch (err) {
         this.logger.error(
-          `Live sockets not disconnected for removed user ${userId}`,
+          `Live sockets not disconnected for user ${userId}`,
           errorMessage(err),
         );
       }
@@ -928,13 +947,17 @@ export class UsersService {
   }
 
   async updatePassword(userId: string, hashedPassword: string): Promise<void> {
-    await this.userRepository.update(userId, { password: hashedPassword });
-    await this.revokeRefreshTokens(userId);
+    await this.userRepository.update(userId, {
+      password: hashedPassword,
+      passwordChangedAt: new Date(),
+    });
+    await this.endSessions(userId);
   }
 
-  // A new password ends every session of the user, a leaked refresh token included.
-  private async revokeRefreshTokens(userId: string): Promise<void> {
+  // passwordChangedAt already rejects the user's access tokens; this ends refresh tokens and live sockets.
+  private async endSessions(userId: string): Promise<void> {
     await this.refreshTokenRepository.delete({ userId });
+    this.disconnectLiveSockets(userId);
   }
 
   async findAgents(companyId: string | undefined): Promise<User[]> {
